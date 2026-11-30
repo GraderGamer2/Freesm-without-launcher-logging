@@ -1,13 +1,16 @@
 name: Validate and package Freesm stable
-run-name: Freesm ${{ inputs.release_id }}:${{ inputs.commit }} ${{ inputs.mode }} ${{ inputs.tag }}
+run-name: ${{ github.event_name == 'push' && format('Freesm manual refresh {0}', github.sha) || format('Freesm {0}:{1} {2} {3}', inputs.release_id, inputs.commit, inputs.mode, inputs.tag) }}
 
 on:
+  push:
+    branches: [main]
+    paths: [policy/manual-release.json]
   workflow_dispatch:
     inputs:
       mode:
-        description: Use retry for an unpublished stable release or rebuild for an artifact only.
+        description: Use refresh to publish a new fork revision of the current stable release, retry for an unpublished release, or rebuild for an artifact only.
         type: choice
-        options: [rebuild, retry, auto]
+        options: [rebuild, refresh, retry, auto]
         default: rebuild
       tag:
         description: Optional official stable tag for a manual rebuild.
@@ -52,11 +55,14 @@ jobs:
         id: plan
         env:
           GH_TOKEN: ${{ github.token }}
-          MODE: ${{ inputs.mode }}
+          MODE: ${{ github.event_name == 'push' && 'refresh' || inputs.mode }}
           TAG: ${{ inputs.tag }}
           RELEASE_ID: ${{ inputs.release_id }}
           COMMIT: ${{ inputs.commit }}
         run: |
+          if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
+            TAG="$(python3 -c 'import json; print(json.load(open("policy/manual-release.json"))["upstream_tag"])')"
+          fi
           python3 scripts/release.py plan --mode "$MODE" --tag "$TAG" --release-id "$RELEASE_ID" \
             --commit "$COMMIT" --run-number "$GITHUB_RUN_NUMBER"
 
@@ -165,11 +171,12 @@ jobs:
           UPSTREAM_TAG_OBJECT: ${{ needs.plan.outputs.tag_object }}
           UPSTREAM_PUBLISHED_AT: ${{ needs.plan.outputs.published_at }}
           UPSTREAM_SIZE: ${{ needs.plan.outputs.upstream_size }}
+          MODE: ${{ github.event_name == 'push' && 'refresh' || inputs.mode }}
         run: python3 scripts/publish.py assets
 
   report:
     needs: [plan, build, publish]
-    if: ${{ always() && needs.plan.outputs.publish == 'true' && (needs.build.result == 'failure' || needs.publish.result == 'failure') }}
+    if: ${{ always() && github.event_name != 'push' && inputs.mode != 'refresh' && needs.plan.outputs.publish == 'true' && (needs.build.result == 'failure' || needs.publish.result == 'failure') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

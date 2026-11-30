@@ -122,6 +122,12 @@ def upstream_release(api, tag=None):
     })
 
 
+def fork_release_tag(release, revision):
+    if not SHA.fullmatch(revision):
+        raise ValueError("Invalid fork revision SHA")
+    return f"{release.tag}-fork-{revision[:12]}"
+
+
 def previous_release(api):
     document = api.call(f"/repos/{FORK}/releases/latest", missing=True)
     if document is None:
@@ -131,7 +137,8 @@ def previous_release(api):
     if not record or not set(RELEASE_ASSETS) <= names:
         raise ValueError("The latest fork release lacks verified build metadata or required assets")
     previous = Release.from_record(json.loads(record[1]))
-    if previous.tag != document["tag_name"]:
+    published_tag = document["tag_name"]
+    if published_tag != previous.tag and not re.fullmatch(re.escape(previous.tag) + r"-fork-[a-f0-9]{12}", published_tag):
         raise ValueError("The published fork release tag disagrees with its upstream record")
     return previous
 
@@ -206,6 +213,14 @@ def plan(api, args):
             return
     if args.mode == "retry" and state != "new":
         raise ValueError("A retry requires an unpublished current stable release")
+    if args.mode == "refresh":
+        if state != "published":
+            raise ValueError("A refresh requires the current upstream stable release to be published already")
+        tag = fork_release_tag(candidate, os.environ["GITHUB_SHA"])
+        existing = api.call(f"/repos/{FORK}/releases/tags/{quote(tag, safe='')}", missing=True)
+        if existing is not None and not existing["draft"]:
+            print(f"Fork revision {tag} is already published.")
+            return
     api_commit = api.call(f"/repos/{UPSTREAM}/git/commits/{candidate.commit}")
     if not api_commit["verification"]["verified"]:
         raise ValueError("The tagged upstream commit does not have a verified signature")
@@ -253,7 +268,7 @@ def main():
     check_cmd = commands.add_parser("check")
     check_cmd.add_argument("branch")
     plan_cmd = commands.add_parser("plan")
-    plan_cmd.add_argument("--mode", choices=["auto", "retry", "rebuild"], required=True)
+    plan_cmd.add_argument("--mode", choices=["auto", "retry", "rebuild", "refresh"], required=True)
     plan_cmd.add_argument("--tag", default="")
     plan_cmd.add_argument("--release-id", default="")
     plan_cmd.add_argument("--commit", default="")

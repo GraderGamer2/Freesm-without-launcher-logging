@@ -9,7 +9,7 @@ import sys
 import tempfile
 from urllib.parse import quote
 
-from release import FORK, GitHub, RELEASE_ASSETS, Release, STATE, decision, previous_release, upstream_release
+from release import FORK, GitHub, RELEASE_ASSETS, Release, STATE, decision, fork_release_tag, previous_release, upstream_release
 
 assets = Path(sys.argv[1]).resolve()
 if sorted(file.name for file in assets.iterdir()) != sorted(RELEASE_ASSETS):
@@ -24,12 +24,15 @@ api = GitHub(os.environ["GH_TOKEN"])
 current_upstream = upstream_release(api)
 if (current_upstream.identity, current_upstream.tag_object) != (release.identity, release.tag_object):
     sys.exit("A different upstream release is now current. Recheck before publishing.")
-if decision(release, previous_release(api)) != "new":
-    sys.exit("The verified release is already published or superseded")
+refresh = os.environ.get("MODE") == "refresh"
+expected_state = "published" if refresh else "new"
+if decision(release, previous_release(api)) != expected_state:
+    sys.exit("The verified release does not match the requested publication mode")
+publication_tag = fork_release_tag(release, os.environ["GITHUB_SHA"]) if refresh else release.tag
 metadata = json.loads((assets / "build-info.json").read_text())
 if metadata["fork_revision"] != os.environ["GITHUB_SHA"] or metadata["upstream"]["UPSTREAM_COMMIT"] != release.commit:
     sys.exit("Build and publication revisions do not match")
-current = api.call(f"/repos/{FORK}/releases/tags/{quote(release.tag, safe='')}", missing=True)
+current = api.call(f"/repos/{FORK}/releases/tags/{quote(publication_tag, safe='')}", missing=True)
 marker = "<!-- freesm-fork:" + json.dumps(asdict(release), separators=(",", ":")) + " -->"
 
 
@@ -47,6 +50,7 @@ notes = (
     f"Packaged runtime checks ran with the `{test_arch}` build. Check `build-info.json` for flags and results.\n\n"
     "Launcher data defaults to `~/.freesm_launcher/`. Minecraft logs and console output are preserved. "
     "Download launcher updates manually from GitHub Releases. "
+    f"Fork revision: `{metadata['fork_revision']}`. "
     "The SHA-256 checksums and corresponding source accompany the AppImage.\n\n"
     + marker + "\n"
 )
@@ -60,9 +64,9 @@ with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8") as file:
     file.write(notes)
     file.flush()
     if current is None:
-        gh("create", release.tag, "--draft", "--target", os.environ["GITHUB_SHA"],
-           "--title", f"Freesm {release.tag} · unofficial Zen 3 fork", "--notes-file", file.name)
+        gh("create", publication_tag, "--draft", "--target", os.environ["GITHUB_SHA"],
+           "--title", f"Freesm {publication_tag} · unofficial Zen 3 fork", "--notes-file", file.name)
     else:
-        gh("edit", release.tag, "--notes-file", file.name)
-gh("upload", release.tag, *(str(assets / name) for name in RELEASE_ASSETS), "--clobber")
-gh("edit", release.tag, "--draft=false", "--latest")
+        gh("edit", publication_tag, "--notes-file", file.name)
+gh("upload", publication_tag, *(str(assets / name) for name in RELEASE_ASSETS), "--clobber")
+gh("edit", publication_tag, "--draft=false", "--latest")

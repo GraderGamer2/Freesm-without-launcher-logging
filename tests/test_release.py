@@ -1,5 +1,6 @@
 from dataclasses import asdict, replace
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -40,6 +41,37 @@ class ReleaseTests(unittest.TestCase):
         self.github.call.return_value["assets"].pop(0)
         with self.assertRaises(ValueError):
             release.previous_release(self.github)
+
+    def test_previous_release_supports_fork_revision(self):
+        tag = release.fork_release_tag(self.baseline, "a" * 40)
+        self.assertEqual(tag, self.baseline.tag + "-fork-" + "a" * 12)
+        self.github.call.return_value = {
+            "tag_name": tag,
+            "body": "<!-- freesm-fork:" + json.dumps(asdict(self.baseline)) + " -->",
+            "assets": [{"name": asset} for asset in release.RELEASE_ASSETS],
+        }
+        self.assertEqual(release.previous_release(self.github), self.baseline)
+        self.github.call.return_value["tag_name"] = self.baseline.tag + "-unexpected"
+        with self.assertRaises(ValueError):
+            release.previous_release(self.github)
+
+    @patch.object(release, "output")
+    @patch.object(release, "upstream_release")
+    @patch.object(release, "previous_release")
+    def test_refresh_only_current_published_revision(self, previous, upstream, output):
+        previous.return_value = upstream.return_value = self.baseline
+        args = SimpleNamespace(mode="refresh", tag=self.baseline.tag, release_id="", commit="", run_number=5)
+        with patch.dict(os.environ, {"GITHUB_SHA": "a" * 40}):
+            self.github.call.side_effect = [None, {"verification": {"verified": True}}]
+            release.plan(self.github, args)
+            self.assertEqual(output.call_args.kwargs["publish"], "true")
+            output.reset_mock()
+            self.github.call.side_effect = [{"draft": False}]
+            release.plan(self.github, args)
+            output.assert_not_called()
+            previous.return_value = None
+            with self.assertRaises(ValueError):
+                release.plan(self.github, args)
 
     @patch.object(release, "upstream_release")
     @patch.object(release, "previous_release")
