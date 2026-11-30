@@ -2,6 +2,7 @@ from dataclasses import asdict, replace
 import json
 import os
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -175,6 +176,46 @@ class ReleaseTests(unittest.TestCase):
         self.github.pages.return_value = [record]
         release.report(self.github, args)
         self.github.call.assert_not_called()
+
+
+class PublishTests(unittest.TestCase):
+    def test_reused_build_tags_the_publishing_commit(self):
+        candidate = release.Release.from_record(release.BASELINE)
+        upstream = {"UPSTREAM_TAG": candidate.tag, "UPSTREAM_COMMIT": candidate.commit,
+                    "UPSTREAM_RELEASE_ID": str(candidate.id), "UPSTREAM_TAG_OBJECT": candidate.tag_object}
+        revision, target = "a" * 40, "b" * 40
+        env = {**upstream, "UPSTREAM_PUBLISHED_AT": candidate.published_at,
+               "UPSTREAM_SIZE": str(candidate.official_image_bytes), "FORK_REVISION": revision, "GITHUB_SHA": target,
+               "MODE": "refresh", "GH_TOKEN": "test"}
+        api = Mock()
+        api.call.return_value = None
+        commands = []
+        run = subprocess.run
+
+        def capture_gh(command, **kwargs):
+            if command[0] == "gh":
+                commands.append(command)
+                return subprocess.CompletedProcess(command, 0)
+            return run(command, **kwargs)
+
+        with TemporaryDirectory() as scratch:
+            assets = Path(scratch)
+            (assets / release.ASSET).write_bytes(b"appimage")
+            (assets / "freesm-source.tar.gz").write_bytes(b"source")
+            (assets / "build-info.json").write_text(json.dumps({
+                "fork_revision": revision, "upstream": upstream, "appimage_bytes": 8,
+                "upstream_appimage_bytes": candidate.official_image_bytes, "runtime_tested_arch": "x86-64",
+            }))
+            contents = subprocess.check_output(["sha256sum", *sorted(set(release.RELEASE_ASSETS) - {"SHA256SUMS"})], cwd=assets)
+            (assets / "SHA256SUMS").write_bytes(contents)
+            with (patch.dict(os.environ, env), patch.object(sys, "argv", ["publish.py", scratch]),
+                  patch.object(release, "GitHub", return_value=api), patch.object(release, "upstream_release", return_value=candidate),
+                  patch.object(subprocess, "run", side_effect=capture_gh)):
+                runpy.run_path(str(release.ROOT / "scripts/publish.py"), run_name="__main__")
+        self.assertEqual([entry[2] for entry in commands], ["create", "upload", "edit"])
+        create = commands[0]
+        self.assertEqual(create[3], release.fork_release_tag(candidate, revision))
+        self.assertEqual(create[create.index("--target") + 1], target)
 
 
 class LoggingAuditTests(unittest.TestCase):

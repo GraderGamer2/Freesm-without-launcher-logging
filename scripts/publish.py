@@ -29,6 +29,7 @@ current_upstream = upstream_release(api)
 if (current_upstream.identity, current_upstream.tag_object) != (release.identity, release.tag_object):
     sys.exit("A different upstream release is now current. Recheck before publishing.")
 revision = os.environ["FORK_REVISION"]
+target = os.environ["GITHUB_SHA"]
 try:
     tag = publication_tag(release, previous_release(api), os.environ["MODE"], revision)
 except ValueError as error:
@@ -41,8 +42,8 @@ if metadata["appimage_bytes"] != (assets / ASSET).stat().st_size:
 encoded_tag = quote(tag, safe="")
 current = api.call(f"/repos/{FORK}/releases/tags/{encoded_tag}", missing=True)
 ref = api.call(f"/repos/{FORK}/git/ref/tags/{encoded_tag}", missing=True)
-if ref is not None and (ref["object"]["type"], ref["object"]["sha"]) != ("commit", revision):
-    sys.exit("The existing fork tag does not point to the tested revision")
+if ref is not None and (ref["object"]["type"], ref["object"]["sha"]) != ("commit", target):
+    sys.exit("The existing fork tag does not point to the publication revision")
 marker = "<!-- freesm-fork:" + json.dumps(asdict(release), separators=(",", ":")) + " -->"
 
 
@@ -60,7 +61,7 @@ notes = (
     f"Packaged runtime checks ran with the `{test_arch}` build. Check `build-info.json` for flags and results.\n\n"
     "Launcher data defaults to `~/.freesm_launcher/`. Minecraft logs and console output are preserved. "
     "Download launcher updates manually from GitHub Releases. "
-    f"Fork revision: `{metadata['fork_revision']}`. "
+    f"Tested fork revision is `{revision}`. "
     "The SHA-256 checksums and corresponding source accompany the AppImage.\n\n"
     + marker + "\n"
 )
@@ -74,9 +75,9 @@ with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8") as file:
     file.write(notes)
     file.flush()
     if current is None:
-        gh("create", tag, "--draft", "--target", revision,
+        gh("create", tag, "--draft", "--target", target,
            "--title", f"Freesm {tag} · unofficial Zen 3 fork", "--notes-file", file.name)
     else:
-        gh("edit", tag, "--notes-file", file.name)
+        gh("edit", tag, "--target", target, "--notes-file", file.name)
 gh("upload", tag, *(str(assets / name) for name in RELEASE_ASSETS), "--clobber")
 gh("edit", tag, "--draft=false", "--latest")
