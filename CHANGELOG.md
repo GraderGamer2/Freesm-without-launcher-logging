@@ -1,5 +1,12 @@
 # Fork changelog
 
+## Prepared for the next upstream stable release
+
+- Removed catpack settings, menus, animation playback and bundled backgrounds. Removed the snow effect and disabled Qt widget effects and animated progress indicators.
+- Fixed the launcher locale to American English and removed language selection and translation downloads.
+- Removed the launcher updater, AppImage update metadata and zsync asset. Launcher updates are downloaded manually from GitHub Releases.
+- Added source and package checks for the removed features to the existing stable release automation. Minecraft retains both console history controls and its separate game log files.
+
 ## Freesm 2.3.2 baseline
 
 Upstream commit `55874239421c2ed13be013008a9e1462824838c4`, release ID `433107173`.

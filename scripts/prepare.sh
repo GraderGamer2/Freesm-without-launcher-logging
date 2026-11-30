@@ -68,6 +68,9 @@ PYTHON
             exit 1
         fi
     done
+    while IFS= read -r path; do
+        git -C "$source_dir" --literal-pathspecs rm -r --ignore-unmatch -- "$path"
+    done < "$root/policy/removed-launcher-paths.txt"
     git -C "$source_dir" diff --cached --check
     python3 "$root/scripts/audit.py" "$source_dir" --applied --report "$workspace/audit-report.json"
 fi

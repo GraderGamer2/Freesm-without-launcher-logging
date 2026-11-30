@@ -19,7 +19,7 @@ info = {
     "qt": os.environ.get("QT_VERSION", "6.10.2"),
     "ctest": [line for line in tests if "tests passed" in line],
     "runtime_tested_arch": (workspace / "runtime-tested-arch").read_text().strip(),
-    "runtime": ["startup and unwritable log directory", "persistent path trace", "migration", "updater executable and check"],
+    "runtime": ["startup with fresh and legacy settings", "persistent path trace", "migration", "updater-free AppImage contents"],
     "appimage_bytes": appimage.stat().st_size,
     "upstream_appimage_bytes": int(os.environ["UPSTREAM_SIZE"]),
     "largest_unpacked_files": sorted(

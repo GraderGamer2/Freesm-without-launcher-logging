@@ -19,6 +19,7 @@ UPSTREAM = "FreesmTeam/FreesmLauncher"
 FORK = "GraderGamer2/Freesm-without-launcher-logging"
 WORKFLOW = "build-release.yml"
 ASSET = "FreesmLauncher-Linux-x86_64.AppImage"
+RELEASE_ASSETS = (ASSET, "build-info.json", "freesm-source.tar.gz", "SHA256SUMS")
 TAG = re.compile(r"v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 SHA = re.compile(r"[a-f0-9]{40}")
 STATE = re.compile(r"<!-- freesm-fork:(\{[^\n]+\}) -->")
@@ -127,7 +128,7 @@ def previous_release(api):
         return None
     record = STATE.search(document["body"] or "")
     names = {asset["name"] for asset in document["assets"]}
-    if not record or not {ASSET, f"{ASSET}.zsync", "SHA256SUMS", "build-info.json", "freesm-source.tar.gz"} <= names:
+    if not record or not set(RELEASE_ASSETS) <= names:
         raise ValueError("The latest fork release lacks verified build metadata or required assets")
     previous = Release.from_record(json.loads(record[1]))
     if previous.tag != document["tag_name"]:

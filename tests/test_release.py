@@ -1,13 +1,16 @@
-from dataclasses import replace
+from dataclasses import asdict, replace
+import json
 from pathlib import Path
+import subprocess
 import sys
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import release
-from audit import new_findings, scan_file
+from audit import inventory, launcher_feature_findings, new_findings, scan_file, scan_launcher_features
 
 
 class ReleaseTests(unittest.TestCase):
@@ -24,6 +27,19 @@ class ReleaseTests(unittest.TestCase):
             release.version("2.4.0-beta")
         with self.assertRaises(ValueError):
             release.decision(replace(self.baseline, commit="2" * 40), self.baseline)
+
+    def test_previous_release_supports_legacy_and_manual_download_assets(self):
+        for extra in ([], [release.ASSET + ".zsync"]):
+            with self.subTest(extra=extra):
+                self.github.call.return_value = {
+                    "tag_name": self.baseline.tag,
+                    "body": "<!-- freesm-fork:" + json.dumps(asdict(self.baseline)) + " -->",
+                    "assets": [{"name": asset} for asset in [*release.RELEASE_ASSETS, *extra]],
+                }
+                self.assertEqual(release.previous_release(self.github), self.baseline)
+        self.github.call.return_value["assets"].pop(0)
+        with self.assertRaises(ValueError):
+            release.previous_release(self.github)
 
     @patch.object(release, "upstream_release")
     @patch.object(release, "previous_release")
@@ -102,6 +118,33 @@ class LoggingAuditTests(unittest.TestCase):
         result = list(scan_file("launcher/cache.cpp", 'return QStandardPaths::writableLocation(QStandardPaths::CacheLocation);'))
         self.assertTrue(result)
         self.assertTrue(all(item[2] == "data-path" for item in result))
+
+
+class LauncherFeatureAuditTests(unittest.TestCase):
+    def test_retirement_audits_known_paths_and_reintroduced_features(self):
+        with TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            subprocess.run(["git", "init", "-q", root], check=True)
+            for name, text in {
+                "launcher/updater/ChangedUpstream.cpp": 'std::ofstream out("updater.log");',
+                "launcher/ui/Alternate.cpp": "QPropertyAnimation effect;\nQTranslator translator;",
+                "launcher/resources/alternate.qm": "catalog fixture",
+            }.items():
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text)
+            subprocess.run(["git", "-C", root, "add", "."], check=True)
+            self.assertTrue(inventory(root))
+            self.assertFalse(inventory(root, omit_retired=True))
+            self.assertEqual({finding["rule"] for finding in launcher_feature_findings(root)},
+                             {"retired-path", "retired-launcher-asset", "launcher-animation", "launcher-locale"})
+
+    def test_keeps_minecraft_updates_and_log_controls(self):
+        findings = scan_launcher_features("launcher/ui/pages/instance/ModPage.cpp",
+                                          "ResourceUpdateDialog updates;\ngetConsoleMaxLines(settings);")
+        self.assertEqual(list(findings), [])
+        findings = scan_launcher_features("launcher/ui/MainWindow.ui", '<action name="actionCheckUpdate"/>')
+        self.assertEqual([item["rule"] for item in findings], ["launcher-updater"])
 
 
 if __name__ == "__main__":

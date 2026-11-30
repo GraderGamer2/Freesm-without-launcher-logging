@@ -23,7 +23,7 @@ configure_build() {
         -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
         "-DCMAKE_C_FLAGS=$flags" "-DCMAKE_CXX_FLAGS=$flags" \
         -DCMAKE_EXE_LINKER_FLAGS=-Wl,--gc-sections -DENABLE_LTO=ON -DBUILD_TESTING=ON \
-        -DLauncher_ENABLE_JAVA_DOWNLOADER=ON -DLauncher_BUILD_ARTIFACT=Linux-Qt6 \
+        -DLauncher_ENABLE_JAVA_DOWNLOADER=ON \
         -DLauncher_BUILD_PLATFORM='Unofficial Zen 3 fork'
     python3 "$root/scripts/verify-build.py" "$build" "$arch" > "$build/flags.json"
     cmake --build "$build" --parallel "$jobs"
@@ -66,6 +66,6 @@ git -C "$source_dir" ls-files --recurse-submodules -z |
 python3 "$root/scripts/build-info.py" "$workspace"
 (
     cd "$release"
-    sha256sum FreesmLauncher-Linux-x86_64.AppImage FreesmLauncher-Linux-x86_64.AppImage.zsync freesm-source.tar.gz build-info.json > SHA256SUMS
+    sha256sum FreesmLauncher-Linux-x86_64.AppImage freesm-source.tar.gz build-info.json > SHA256SUMS
     sha256sum --check --strict SHA256SUMS
 )

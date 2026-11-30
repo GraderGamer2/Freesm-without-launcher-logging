@@ -1,30 +1,8 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From af36740314bb8acf027be4e5f0b8dbdf6d7bb77d Mon Sep 17 00:00:00 2001
 From: Codex <codex@openai.com>
 Date: Mon, 30 Nov 2026 08:16:08 +0700
-Subject: [PATCH 3/3] Preserve instance log browsing and verify game runtime
- paths
+Subject: [PATCH] Preserve instance log browsing and verify game runtime paths
 
----
- launcher/Application.cpp                      |   4 -
- launcher/FreesmDataMigration.cpp              |   3 +-
- launcher/MessageLevel.cpp                     |  16 --
- launcher/MessageLevel.h                       |   3 -
- launcher/launch/steps/PreLaunchCommand.cpp    |   7 +
- launcher/minecraft/GameRuntimePaths.h         |  14 +-
- launcher/settings/INIFile.cpp                 |   8 +
- launcher/ui/pages/instance/OtherLogsPage.cpp  | 139 ++----------------
- launcher/ui/pages/instance/OtherLogsPage.h    |   6 +-
- launcher/ui/pages/instance/OtherLogsPage.ui   |  10 --
- launcher/ui/themes/CustomTheme.cpp            |   8 -
- launcher/ui/themes/ThemeManager.cpp           |  33 +----
- launcher/ui/themes/ThemeManager.h             |   3 -
- .../updater/prismupdater/PrismUpdater.cpp     |  19 +--
- tests/CMakeLists.txt                          |   8 +-
- tests/ForkRuntime.java                        |  20 +++
- tests/ForkRuntime_test.cpp                    |  82 +++++++++++
- 17 files changed, 168 insertions(+), 215 deletions(-)
- create mode 100644 tests/ForkRuntime.java
- create mode 100644 tests/ForkRuntime_test.cpp
 
 diff --git a/launcher/Application.cpp b/launcher/Application.cpp
 index e51ddc695..e2623bbb1 100644
@@ -700,67 +678,6 @@ index eb9a8b9f6..f4b98883b 100644
  inline auto themeWarningLog() {
      return qWarning() << "[Theme]";
  }
-diff --git a/launcher/updater/prismupdater/PrismUpdater.cpp b/launcher/updater/prismupdater/PrismUpdater.cpp
-index b7d72edde..50793c2bf 100644
---- a/launcher/updater/prismupdater/PrismUpdater.cpp
-+++ b/launcher/updater/prismupdater/PrismUpdater.cpp
-@@ -417,8 +417,7 @@ void PrismUpdaterApp::moveAndFinishUpdate(QDir target)
-     progress.show();
-     QCoreApplication::processEvents();
- 
--
--    auto copy = [this, app_dir, target](QString to_install_file) {
-+    auto copy = [app_dir, target](QString to_install_file) {
-         auto rel_path = app_dir.relativeFilePath(to_install_file);
-         auto install_path = FS::PathCombine(target.absolutePath(), rel_path);
-         FS::ensureFilePathExists(install_path);
-@@ -437,7 +436,6 @@ void PrismUpdaterApp::moveAndFinishUpdate(QDir target)
-         if (!iter.hasNext() && !glob.isEmpty()) {
-             if (auto file_info = QFileInfo(FS::PathCombine(m_rootPath, glob)); file_info.exists()) {
-                 error |= copy(file_info.absoluteFilePath());
--            } else {
-             }
-         } else {
-             while (iter.hasNext()) {
-@@ -894,15 +892,14 @@ void PrismUpdaterApp::backupAppDir()
-     progress.show();
-     QCoreApplication::processEvents();
- 
--
--    auto copy = [this, app_dir, backup_dir](QString to_bak_file) {
-+    auto copy = [app_dir, backup_dir](QString to_bak_file) {
-         auto rel_path = app_dir.relativeFilePath(to_bak_file);
-         auto bak_path = FS::PathCombine(backup_dir, rel_path);
-         FS::ensureFilePathExists(bak_path);
--        auto result = FS::copy(to_bak_file, bak_path).overwrite(true)();
--        if (!result) {
--        } else {
--            if (!FS::deletePath(to_bak_file))
-+        if (!FS::copy(to_bak_file, bak_path).overwrite(true)()) {
-+            qWarning() << "Could not back up" << to_bak_file;
-+        } else if (!FS::deletePath(to_bak_file)) {
-+            qWarning() << "Could not remove the backed-up original" << to_bak_file;
-         }
-     };
- 
-@@ -914,7 +911,6 @@ void PrismUpdaterApp::backupAppDir()
-         if (!iter.hasNext() && !glob.isEmpty()) {
-             if (auto file_info = QFileInfo(FS::PathCombine(app_dir.absolutePath(), glob)); file_info.exists()) {
-                 copy(file_info.absoluteFilePath());
--            } else {
-             }
-         } else {
-             while (iter.hasNext()) {
-@@ -934,8 +930,7 @@ std::optional<QDir> PrismUpdaterApp::unpackArchive(QFileInfo archive)
-     auto tmp_extract_dir = QDir(temp_extract_path);
- 
-     auto result = MMCZip::extractDir(archive.absoluteFilePath(), tmp_extract_dir.absolutePath());
--    if (result) {
--    } else {
-+    if (!result) {
-         showFatalErrorMessage("Failed to extract archive",
-                               tr("Failed to extract %1 to %2").arg(archive.absoluteFilePath()).arg(tmp_extract_dir.absolutePath()));
-         return std::nullopt;
 diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
 index 300fea2aa..aa4b585f6 100644
 --- a/tests/CMakeLists.txt
@@ -806,17 +723,16 @@ index 000000000..ba22ae722
 +}
 diff --git a/tests/ForkRuntime_test.cpp b/tests/ForkRuntime_test.cpp
 new file mode 100644
-index 000000000..8f4046e17
+index 000000000..820e3e819
 --- /dev/null
 +++ b/tests/ForkRuntime_test.cpp
-@@ -0,0 +1,82 @@
+@@ -0,0 +1,55 @@
 +// SPDX-License-Identifier: GPL-3.0-only
 +#include <QTemporaryDir>
 +#include <QtTest>
 +
 +#include "LoggedProcess.h"
 +#include "minecraft/GameRuntimePaths.h"
-+#include "updater/prismupdater/AppImageUpdateFile.h"
 +
 +class ForkRuntimeTest : public QObject {
 +    Q_OBJECT
@@ -861,32 +777,6 @@ index 000000000..8f4046e17
 +        const auto expected = overrides;
 +        QVERIFY(GameRuntimePaths::prepare(instance.absolutePath(), overrides));
 +        QCOMPARE(overrides, expected);
-+    }
-+
-+    void atomicUpdate()
-+    {
-+        QTemporaryDir temp;
-+        QVERIFY(temp.isValid());
-+        QFile target(temp.filePath("freesm.AppImage"));
-+        QVERIFY(target.open(QIODevice::WriteOnly));
-+        QCOMPARE(target.write("old"), 3);
-+        QVERIFY(target.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
-+        target.close();
-+        QFile download(temp.filePath("download"));
-+        QVERIFY(download.open(QIODevice::WriteOnly));
-+        QCOMPARE(download.write("new"), 3);
-+        download.close();
-+        const auto digest = QCryptographicHash::hash("new", QCryptographicHash::Sha256);
-+
-+        QVERIFY(!installVerifiedAppImage(download.fileName(), target.fileName(), 3, QByteArray(32, '\0')));
-+        QVERIFY(!installVerifiedAppImage(download.fileName(), target.fileName(), 4, digest));
-+        QVERIFY(target.open(QIODevice::ReadOnly));
-+        QCOMPARE(target.readAll(), QByteArray("old"));
-+        target.close();
-+        QVERIFY(installVerifiedAppImage(download.fileName(), target.fileName(), 3, digest));
-+        QVERIFY(QFileInfo(target.fileName()).isExecutable());
-+        QVERIFY(target.open(QIODevice::ReadOnly));
-+        QCOMPARE(target.readAll(), QByteArray("new"));
 +    }
 +};
 +

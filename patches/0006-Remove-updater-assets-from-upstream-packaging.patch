@@ -1,0 +1,246 @@
+diff --git a/.github/actions/package/linux/action.yml b/.github/actions/package/linux/action.yml
+index d21699165..fcc9e36a6 100644
+--- a/.github/actions/package/linux/action.yml
++++ b/.github/actions/package/linux/action.yml
+@@ -86,7 +86,6 @@ runs:
+           --dst-dir "$INSTALL_APPIMAGE_DIR" \
+           "$INSTALL_APPIMAGE_DIR"/bin/* "$QT_PLUGIN_PATH"/*/*.so
+ 
+-        cp ~/bin/AppImageUpdate.AppImage "$INSTALL_APPIMAGE_DIR"/bin/
+         # FIXME(@getchoo): gamemode doesn't seem to be very portable with DBus. Find a way to make it work!
+         find "$INSTALL_APPIMAGE_DIR" -name '*gamemode*' -exec rm {} +
+ 
+@@ -107,7 +106,6 @@ runs:
+         fi
+ 
+         mkappimage \
+-          --updateinformation "gh-releases-zsync|${{ github.repository_owner }}|${{ github.event.repository.name }}|latest|FreesmLauncher-Linux-$APPIMAGE_ARCH.AppImage.zsync" \
+           "$INSTALL_APPIMAGE_DIR" \
+           "$APPIMAGE_DEST"
+ 
+@@ -145,9 +143,3 @@ runs:
+       with:
+         name: FreesmLauncher-${{ runner.os }}-${{ inputs.version }}-${{ inputs.build-type }}-${{ env.APPIMAGE_ARCH }}.AppImage
+         path: FreesmLauncher-${{ runner.os }}-*${{ env.APPIMAGE_ARCH }}.AppImage
+-
+-    - name: Upload AppImage Zsync
+-      uses: actions/upload-artifact@v7
+-      with:
+-        name: FreesmLauncher-${{ runner.os }}-${{ inputs.version }}-${{ inputs.build-type }}-${{ env.APPIMAGE_ARCH }}.AppImage.zsync
+-        path: FreesmLauncher-${{ runner.os }}-*${{ env.APPIMAGE_ARCH }}.AppImage.zsync
+diff --git a/.github/actions/package/macos/action.yml b/.github/actions/package/macos/action.yml
+index 03bd3a2f2..35d0f3784 100644
+--- a/.github/actions/package/macos/action.yml
++++ b/.github/actions/package/macos/action.yml
+@@ -31,9 +31,6 @@ inputs:
+   apple-notarize-password:
+     description: Password used for notarizing macOS builds
+     required: false
+-  sparkle-ed25519-key:
+-    description: Private key for signing Sparkle updates
+-    required: false
+ 
+ runs:
+   using: composite
+@@ -114,26 +111,6 @@ runs:
+             -ov -format ULMO \
+             "../FreesmLauncher.dmg"
+ 
+-    - name: Make Sparkle signature
+-      shell: bash
+-      run: |
+-        if [ '${{ inputs.sparkle-ed25519-key }}' != '' ]; then
+-          echo '${{ inputs.sparkle-ed25519-key }}' > ed25519-priv.pem
+-          signature_zip=$(/opt/homebrew/opt/openssl@3/bin/openssl pkeyutl -sign -rawin -in ${{ github.workspace }}/FreesmLauncher.zip -inkey ed25519-priv.pem | openssl base64 | tr -d \\n)
+-          signature_dmg=$(/opt/homebrew/opt/openssl@3/bin/openssl pkeyutl -sign -rawin -in ${{ github.workspace }}/FreesmLauncher.dmg -inkey ed25519-priv.pem | openssl base64 | tr -d \\n) 
+-          rm ed25519-priv.pem
+-          cat >> $GITHUB_STEP_SUMMARY << EOF
+-        ### Artifact Information :information_source:
+-        - :memo: Sparkle Signature (ed25519): \`$signature_zip\` (ZIP)
+-        - :memo: Sparkle Signature (ed25519): \`$signature_dmg\` (DMG)
+-        EOF
+-        else
+-          cat >> $GITHUB_STEP_SUMMARY << EOF
+-        ### Artifact Information :information_source:
+-        - :warning: Sparkle Signature (ed25519): No private key available (likely a pull request or fork)
+-        EOF
+-        fi
+-
+     - name: Upload binary tarball
+       uses: actions/upload-artifact@v7
+       with:
+diff --git a/.github/actions/setup-dependencies/linux/action.yml b/.github/actions/setup-dependencies/linux/action.yml
+index ae526dea3..8e90460af 100644
+--- a/.github/actions/setup-dependencies/linux/action.yml
++++ b/.github/actions/setup-dependencies/linux/action.yml
+@@ -45,10 +45,5 @@ runs:
+           --repo DioEgizio/go-appimage \
+           --pattern "mkappimage-*-$APPIMAGE_ARCH.AppImage" \
+           --output ~/bin/mkappimage
+-
+-        gh release download \
+-          --repo AppImageCommunity/AppImageUpdate \
+-          --pattern "AppImageUpdate-$APPIMAGE_ARCH.AppImage" \
+-          --output ~/bin/AppImageUpdate.AppImage
+         chmod +x ~/bin/*
+         echo "$HOME/bin" >> "$GITHUB_PATH"
+diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml
+index 40584e469..47eb0912d 100644
+--- a/.github/workflows/build.yml
++++ b/.github/workflows/build.yml
+@@ -170,7 +170,6 @@ jobs:
+           apple-notarize-apple-id: ${{ secrets.APPLE_NOTARIZE_APPLE_ID }}
+           apple-notarize-team-id: ${{ secrets.APPLE_NOTARIZE_TEAM_ID }}
+           apple-notarize-password: ${{ secrets.APPLE_NOTARIZE_PASSWORD }}
+-          sparkle-ed25519-key: ${{ secrets.SPARKLE_ED25519_KEY }}
+ 
+       - name: Package (Windows)
+         if: ${{ runner.os == 'Windows' }}
+diff --git a/.github/workflows/linux.yml b/.github/workflows/linux.yml
+index e149a9e23..c109b8b4a 100644
+--- a/.github/workflows/linux.yml
++++ b/.github/workflows/linux.yml
+@@ -81,13 +81,12 @@ jobs:
+           wget "https://github.com/linuxdeploy/linuxdeploy-plugin-appimage/releases/download/continuous/linuxdeploy-plugin-appimage-x86_64.AppImage"
+           wget "https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage"
+ 
+-          wget "https://github.com/AppImageCommunity/AppImageUpdate/releases/download/continuous/AppImageUpdate-x86_64.AppImage"
+ 
+           sudo apt install libopengl0
+ 
+       - name: Configure CMake (Linux)
+         run: |
+-          cmake -S . -B ${{ env.BUILD_DIR }} -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_BUILD_TYPE=${{ inputs.build_type }} -DENABLE_LTO=ON -DLauncher_ENABLE_JAVA_DOWNLOADER=ON -DLauncher_BUILD_PLATFORM=official -DCMAKE_C_COMPILER_LAUNCHER=${{ env.CCACHE_VAR }} -DCMAKE_CXX_COMPILER_LAUNCHER=${{ env.CCACHE_VAR }} -DLauncher_QT_VERSION_MAJOR=${{ matrix.qt_ver }} -DLauncher_BUILD_ARTIFACT=Linux-Qt${{ matrix.qt_ver }} -G Ninja
++          cmake -S . -B ${{ env.BUILD_DIR }} -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_BUILD_TYPE=${{ inputs.build_type }} -DENABLE_LTO=ON -DLauncher_ENABLE_JAVA_DOWNLOADER=ON -DLauncher_BUILD_PLATFORM=official -DCMAKE_C_COMPILER_LAUNCHER=${{ env.CCACHE_VAR }} -DCMAKE_CXX_COMPILER_LAUNCHER=${{ env.CCACHE_VAR }} -DLauncher_QT_VERSION_MAJOR=${{ matrix.qt_ver }} matrix.qt_ver }} -G Ninja
+ 
+       - name: Build
+         run: |
+@@ -124,10 +123,7 @@ jobs:
+           LD_LIBRARY_PATH="${LD_LIBRARY_PATH}:${{ env.INSTALL_APPIMAGE_DIR }}/usr/lib"
+           export LD_LIBRARY_PATH
+ 
+-          chmod +x AppImageUpdate-x86_64.AppImage
+-          cp AppImageUpdate-x86_64.AppImage ${{ env.INSTALL_APPIMAGE_DIR }}/usr/bin
+ 
+-          export UPDATE_INFORMATION="gh-releases-zsync|${{ github.repository_owner }}|${{ github.event.repository.name }}|latest|FreesmLauncher-Linux-x86_64.AppImage.zsync"
+ 
+           if [ '${{ secrets.GPG_PRIVATE_KEY_ID }}' != '' ]; then
+             export SIGN=1
+@@ -145,7 +141,7 @@ jobs:
+ 
+       - name: Package (Linux, portable)
+         run: |
+-          cmake -S . -B ${{ env.BUILD_DIR }} -DCMAKE_INSTALL_PREFIX=${{ env.INSTALL_PORTABLE_DIR }} -DCMAKE_BUILD_TYPE=${{ inputs.build_type }} -DENABLE_LTO=ON -DLauncher_BUILD_PLATFORM=official -DCMAKE_C_COMPILER_LAUNCHER=${{ env.CCACHE_VAR }} -DCMAKE_CXX_COMPILER_LAUNCHER=${{ env.CCACHE_VAR }} -DLauncher_QT_VERSION_MAJOR=${{ matrix.qt_ver }} -DLauncher_BUILD_ARTIFACT=Linux-Qt${{ matrix.qt_ver }} -DINSTALL_BUNDLE=full -G Ninja
++          cmake -S . -B ${{ env.BUILD_DIR }} -DCMAKE_INSTALL_PREFIX=${{ env.INSTALL_PORTABLE_DIR }} -DCMAKE_BUILD_TYPE=${{ inputs.build_type }} -DENABLE_LTO=ON -DLauncher_BUILD_PLATFORM=official -DCMAKE_C_COMPILER_LAUNCHER=${{ env.CCACHE_VAR }} -DCMAKE_CXX_COMPILER_LAUNCHER=${{ env.CCACHE_VAR }} -DLauncher_QT_VERSION_MAJOR=${{ matrix.qt_ver }} matrix.qt_ver }} -DINSTALL_BUNDLE=full -G Ninja
+           cmake --install ${{ env.BUILD_DIR }}
+           cmake --install ${{ env.BUILD_DIR }} --component portable
+ 
+@@ -181,10 +177,3 @@ jobs:
+         with:
+           name: FreesmLauncher-${{ runner.os }}-${{ env.VERSION }}-${{ inputs.build_type }}-x86_64.AppImage
+           path: FreesmLauncher-${{ runner.os }}-${{ env.VERSION }}-${{ inputs.build_type }}-x86_64.AppImage
+-
+-      - name: Upload AppImage Zsync (Linux)
+-        if: matrix.qt_ver != 5
+-        uses: actions/upload-artifact@v4
+-        with:
+-          name: FreesmLauncher-${{ runner.os }}-${{ env.VERSION }}-${{ inputs.build_type }}-x86_64.AppImage.zsync
+-          path: FreesmLauncher-Linux-x86_64.AppImage.zsync
+diff --git a/.github/workflows/macos.yml b/.github/workflows/macos.yml
+index 38b46eeb2..b633e8a1e 100644
+--- a/.github/workflows/macos.yml
++++ b/.github/workflows/macos.yml
+@@ -10,9 +10,6 @@ on:
+         required: true
+         type: boolean
+     secrets:
+-      SPARKLE_ED25519_KEY:
+-        description: Private key for signing Sparkle updates
+-        required: false
+       APPLE_CODESIGN_CERT:
+         description: Certificate for signing macOS builds
+         required: false
+@@ -153,25 +150,6 @@ jobs:
+           fi
+           ditto -c -k --sequesterRsrc --keepParent "Freesm Launcher.app" ../FreesmLauncher.zip
+ 
+-      # another one nerd
+-      - name: Make Sparkle signature (macOS)
+-        if: matrix.name == 'macOS'
+-        run: |
+-          if [ '${{ secrets.SPARKLE_ED25519_KEY }}' != '' ]; then
+-            echo '${{ secrets.SPARKLE_ED25519_KEY }}' > ed25519-priv.pem
+-            signature=$(/opt/homebrew/opt/openssl@3/bin/openssl pkeyutl -sign -rawin -in ${{ github.workspace }}/FreesmLauncher.zip -inkey ed25519-priv.pem | openssl base64 | tr -d \\n)
+-            rm ed25519-priv.pem
+-            cat >> $GITHUB_STEP_SUMMARY << EOF
+-          ### Artifact Information :information_source:
+-          - :memo: Sparkle Signature (ed25519): \`$signature\`
+-          EOF
+-          else
+-            cat >> $GITHUB_STEP_SUMMARY << EOF
+-          ### Artifact Information :information_source:
+-          - :warning: Sparkle Signature (ed25519): No private key available (likely a pull request or fork)
+-          EOF
+-          fi
+-
+       - name: Upload binary tarball (macOS)
+         uses: actions/upload-artifact@v4
+         with:
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+index 3085528d9..3b503e91f 100644
+--- a/.github/workflows/release.yml
++++ b/.github/workflows/release.yml
+@@ -47,9 +47,7 @@ jobs:
+           mv FreesmLauncher-Linux-Qt6-Portable*/FreesmLauncher-portable.tar.gz FreesmLauncher-Linux-Qt6-Portable-${{ env.VERSION }}.tar.gz
+           mv FreesmLauncher-Linux-aarch64-Qt6-Portable*/FreesmLauncher-portable.tar.gz FreesmLauncher-Linux-aarch64-Qt6-Portable-${{ env.VERSION }}.tar.gz
+           mv FreesmLauncher-*.AppImage/FreesmLauncher-*-x86_64.AppImage FreesmLauncher-Linux-x86_64.AppImage
+-          mv FreesmLauncher-*.AppImage.zsync/FreesmLauncher-*-x86_64.AppImage.zsync FreesmLauncher-Linux-x86_64.AppImage.zsync
+           mv FreesmLauncher-*.AppImage/FreesmLauncher-*-aarch64.AppImage FreesmLauncher-Linux-aarch64.AppImage
+-          mv FreesmLauncher-*.AppImage.zsync/FreesmLauncher-*-aarch64.AppImage.zsync FreesmLauncher-Linux-aarch64.AppImage.zsync
+           mv FreesmLauncher-macOS*/FreesmLauncher.zip FreesmLauncher-macOS-${{ env.VERSION }}.zip
+           mv FreesmLauncher-macOS*/FreesmLauncher.dmg FreesmLauncher-macOS-${{ env.VERSION }}.dmg
+ 
+@@ -104,9 +102,7 @@ jobs:
+           fail_on_unmatched_files: true
+           files: |
+             FreesmLauncher-Linux-x86_64.AppImage
+-            FreesmLauncher-Linux-x86_64.AppImage.zsync
+             FreesmLauncher-Linux-aarch64.AppImage
+-            FreesmLauncher-Linux-aarch64.AppImage.zsync
+             FreesmLauncher-Linux-Qt6-Portable-${{ env.VERSION }}.tar.gz
+             FreesmLauncher-Linux-aarch64-Qt6-Portable-${{ env.VERSION }}.tar.gz
+             FreesmLauncher-Windows-MinGW-w64-${{ env.VERSION }}.zip
+diff --git a/.github/workflows/windows.yml b/.github/workflows/windows.yml
+index c8aecea3f..57fe3f1ea 100644
+--- a/.github/workflows/windows.yml
++++ b/.github/workflows/windows.yml
+@@ -171,17 +171,17 @@ jobs:
+         if: matrix.msystem != ''
+         shell: msys2 {0}
+         run: |
+-          cmake -S . -B ${{ env.BUILD_DIR }} -DCMAKE_INSTALL_PREFIX=${{ env.INSTALL_DIR }} -DCMAKE_BUILD_TYPE=${{ inputs.build_type }} -DENABLE_LTO=ON -DLauncher_ENABLE_JAVA_DOWNLOADER=ON -DLauncher_BUILD_PLATFORM=official -DCMAKE_C_COMPILER_LAUNCHER=${{ env.CCACHE_VAR }} -DCMAKE_CXX_COMPILER_LAUNCHER=${{ env.CCACHE_VAR }} -DLauncher_QT_VERSION_MAJOR=6 -DCMAKE_OBJDUMP=/mingw64/bin/objdump.exe -DLauncher_BUILD_ARTIFACT=${{ matrix.name }}-Qt${{ matrix.qt_ver }} -G Ninja
++          cmake -S . -B ${{ env.BUILD_DIR }} -DCMAKE_INSTALL_PREFIX=${{ env.INSTALL_DIR }} -DCMAKE_BUILD_TYPE=${{ inputs.build_type }} -DENABLE_LTO=ON -DLauncher_ENABLE_JAVA_DOWNLOADER=ON -DLauncher_BUILD_PLATFORM=official -DCMAKE_C_COMPILER_LAUNCHER=${{ env.CCACHE_VAR }} -DCMAKE_CXX_COMPILER_LAUNCHER=${{ env.CCACHE_VAR }} -DLauncher_QT_VERSION_MAJOR=6 -DCMAKE_OBJDUMP=/mingw64/bin/objdump.exe matrix.name }}-Qt${{ matrix.qt_ver }} -G Ninja
+ 
+       - name: Configure CMake (Windows MSVC)
+         if: matrix.msystem == '' && matrix.architecture != 'arm64'
+         run: |
+-          cmake -S . -B ${{ env.BUILD_DIR }} -DCMAKE_INSTALL_PREFIX=${{ env.INSTALL_DIR }} -DCMAKE_BUILD_TYPE=${{ inputs.build_type }} -DENABLE_LTO=ON -DLauncher_ENABLE_JAVA_DOWNLOADER=ON -DLauncher_BUILD_PLATFORM=official -DLauncher_QT_VERSION_MAJOR=${{ matrix.qt_ver }} -DCMAKE_MSVC_RUNTIME_LIBRARY="MultiThreadedDLL" -DLauncher_FORCE_BUNDLED_LIBS=ON  -DLauncher_BUILD_ARTIFACT=${{ matrix.name }}-Qt${{ matrix.qt_ver }} -G Ninja
++          cmake -S . -B ${{ env.BUILD_DIR }} -DCMAKE_INSTALL_PREFIX=${{ env.INSTALL_DIR }} -DCMAKE_BUILD_TYPE=${{ inputs.build_type }} -DENABLE_LTO=ON -DLauncher_ENABLE_JAVA_DOWNLOADER=ON -DLauncher_BUILD_PLATFORM=official -DLauncher_QT_VERSION_MAJOR=${{ matrix.qt_ver }} -DCMAKE_MSVC_RUNTIME_LIBRARY="MultiThreadedDLL" -DLauncher_FORCE_BUNDLED_LIBS=ON  matrix.name }}-Qt${{ matrix.qt_ver }} -G Ninja
+ 
+       - name: Configure CMake (Windows MSVC arm64)
+         if: matrix.msystem == '' && matrix.architecture == 'arm64'
+         run: |
+-          cmake -S . -B ${{ env.BUILD_DIR }} -DCMAKE_INSTALL_PREFIX=${{ env.INSTALL_DIR }} -DCMAKE_BUILD_TYPE=${{ inputs.build_type }} -DENABLE_LTO=ON -DLauncher_ENABLE_JAVA_DOWNLOADER=ON -DLauncher_BUILD_PLATFORM=official -DLauncher_QT_VERSION_MAJOR=${{ matrix.qt_ver }} -DCMAKE_MSVC_RUNTIME_LIBRARY="MultiThreadedDLL" -A${{ matrix.architecture}} -DLauncher_FORCE_BUNDLED_LIBS=ON  -DLauncher_BUILD_ARTIFACT=${{ matrix.name }}-Qt${{ matrix.qt_ver }}
++          cmake -S . -B ${{ env.BUILD_DIR }} -DCMAKE_INSTALL_PREFIX=${{ env.INSTALL_DIR }} -DCMAKE_BUILD_TYPE=${{ inputs.build_type }} -DENABLE_LTO=ON -DLauncher_ENABLE_JAVA_DOWNLOADER=ON -DLauncher_BUILD_PLATFORM=official -DLauncher_QT_VERSION_MAJOR=${{ matrix.qt_ver }} -DCMAKE_MSVC_RUNTIME_LIBRARY="MultiThreadedDLL" -A${{ matrix.architecture}} -DLauncher_FORCE_BUNDLED_LIBS=ON  matrix.name }}-Qt${{ matrix.qt_ver }}
+ 
+       - name: Build (Windows MinGW-w64)
+         if: matrix.msystem != ''
+@@ -232,7 +232,7 @@ jobs:
+           if (Get-Content ./codesign.pfx){
+             cd ${{ env.INSTALL_DIR }}
+             # We ship the exact same executable for portable and non-portable editions, so signing just once is fine
+-            SignTool sign /fd sha256 /td sha256 /f ../codesign.pfx /p '${{ secrets.WINDOWS_CODESIGN_PASSWORD }}' /tr http://timestamp.digicert.com freesmlauncher.exe freesmlauncher_updater.exe freesmlauncher_filelink.exe
++            SignTool sign /fd sha256 /td sha256 /f ../codesign.pfx /p '${{ secrets.WINDOWS_CODESIGN_PASSWORD }}' /tr http://timestamp.digicert.com freesmlauncher.exe freesmlauncher_filelink.exe
+           } else {
+             ":warning: Skipped code signing for Windows, as certificate was not present." >> $env:GITHUB_STEP_SUMMARY
+           }

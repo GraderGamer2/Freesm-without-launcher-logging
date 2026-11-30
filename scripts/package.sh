@@ -40,7 +40,6 @@ test -n "$offscreen"
 plugins=$(dirname "$(dirname "$offscreen")")
 qt_prefix=$(dirname "$plugins")
 printf '[Paths]\nPrefix=../%s\nPlugins=%s\nQmlImports=qml\n' "${qt_prefix#"$appdir"/}" "${plugins##*/}" > "$appdir/bin/qt.conf"
-cp "$tools/AppImageUpdate.AppImage" "$appdir/bin/"
 mkdir -p "$appdir/share/licenses/FreesmLauncher"
 cp "$source_dir/LICENSE" "$source_dir/docs/COPYING.md" "$appdir/share/licenses/FreesmLauncher/"
 # Keep the upstream AppImage's deployment workarounds for sharun and portals.
@@ -51,6 +50,5 @@ ln -s "share/icons/hicolor/256x256/apps/$appid.png" "$appdir/$appid.png"
 mv "$appdir/sharun" "$appdir/AppRun"
 
 env VERSION="${UPSTREAM_TAG:?official upstream tag}" APPIMAGE_EXTRACT_AND_RUN=1 "$tools/mkappimage" --comp zstd \
-    --updateinformation 'gh-releases-zsync|GraderGamer2|Freesm-without-launcher-logging|latest|FreesmLauncher-Linux-x86_64.AppImage.zsync' \
     "$appdir" "$image"
-test -s "$image" && test -s "$image.zsync"
+test -s "$image"

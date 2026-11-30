@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare logging and path-management call sites and check the applied patch."""
+"""Compare logging and data paths, then verify the patched launcher policy."""
 
 import argparse
 import json
@@ -33,6 +33,29 @@ QT_SDK_MODULES = {
     "QHelpEngine", "QHelpEngineCore", "QPrinter", "QPrintDialog", "QPrintPreviewDialog", "libqgtk3",
 }
 FORBIDDEN = {"appDebugOutput", "m_updateLogPath", "logUpdate", "clearUpdateLog", "ViewLogWindow", "actionViewLog", "actionViewLogsFolder"}
+REMOVED_PATHS = (Path(__file__).resolve().parents[1] / "policy/removed-launcher-paths.txt").read_text().splitlines()
+REMOVED_FEATURES = {
+    "launcher-updater": re.compile(
+        r"AppImageUpdate|Sparkle|\.zsync\b|--updateinformation|Launcher_(?:BUILD|ENABLE)_UPDATER|"
+        r"Launcher_BUILD_ARTIFACT|UPDATER_GITHUB_REPO|(?:_updater(?:\.exe)?|updater/|ExternalUpdater|UpdateAvailableDialog)\b|"
+        r"actionCheckUpdate|autoUpdateCheckBox|triggerUpdateCheck|updateSettingsBox|\bself.?updat(?:e|er)\b", re.I
+    ),
+    "launcher-catpacks": re.compile(
+        r"catpacks?|CatPainter|BackgroundCat|CatOpacity|CatFit|catPreview|actionCAT\b|\bTheCat\b|backgrounds\.qrc", re.I
+    ),
+    "launcher-locale": re.compile(
+        r"TranslationsModel|Language(?:SelectionWidget|Page|WizardPage)|QTranslator|installTranslator|"
+        r"Launcher_TRANSLATION|\bi18n\.prismlauncher\.org\b|UseSystemLocale|QLocale::system\s*\(|"
+        r"\bMUI_LANGUAGE\s+\"(?!English\")|\bxml:lang=|(?:Name|Comment|Keywords)\[[a-z_@-]+\]=", re.I
+    ),
+    "launcher-animation": re.compile(
+        r"snowflake|snowCheckBox|currentSnowChanged|setPaintSnow|registerSetting\(\s*\"Snow\"|"
+        r"\b(?:QMovie|Q(?:Abstract|Property|Variant|Parallel|Sequential)[A-Za-z]*Animation[A-Za-z]*|"
+        r"(?:Number|Color|Property|Sequential|Parallel|Smoothed|Spring)Animation|AnimatedImage)\b|"
+        r"setAnimated\(\s*true\s*\)|name=\"animated\"\s*>\s*<bool>true</bool>|"
+        r"<animate(?:Motion|Transform)?\b|@keyframes\b", re.I
+    ),
+}
 PURE_ACCESSORS = {
     "arg", "toUtf8", "toLatin1", "toString", "absolutePath", "absoluteFilePath", "canonicalFilePath", "isEmpty",
     "isValid", "size", "count", "length", "constData", "error", "errorString", "value", "fileName", "host", "url",
@@ -112,9 +135,15 @@ def scan_file(name, text):
             yield name, line, "removed-launcher-logger", (word,)
 
 
-def inventory(root):
+def retired_path(name):
+    return any(name.startswith(path) if path.endswith("/") else name == path for path in REMOVED_PATHS)
+
+
+def inventory(root, omit_retired=False):
     results = []
     for name, path in tracked(root):
+        if omit_retired and retired_path(name):
+            continue
         if path.suffix in SOURCE or path.name in {"CMakeLists.txt", ".gitmodules", "vcpkg.json", "vcpkg-configuration.json"}:
             results.extend(scan_file(name, path.read_text(errors="replace")))
         if name.startswith(".github/actions/") or name in {".gitmodules", "vcpkg.json", "vcpkg-configuration.json"}:
@@ -134,6 +163,31 @@ def new_findings(before, after):
             yield {"path": path, "line": line, "rule": rule}
 
 
+def scan_launcher_features(name, text):
+    for rule, pattern in REMOVED_FEATURES.items():
+        if name == "launcher/FreesmDataMigration.cpp" and rule == "launcher-catpacks":
+            # Old installs keep their own files. A migration skips the retired directory.
+            text_to_check = text.replace('name == "catpacks"', "")
+        else:
+            text_to_check = text
+        for match in pattern.finditer(text_to_check):
+            yield {"path": name, "line": text_to_check.count("\n", 0, match.start()) + 1, "rule": rule}
+
+
+def launcher_feature_findings(root):
+    for name, path in tracked(root):
+        if retired_path(name):
+            yield {"path": name, "line": 1, "rule": "retired-path"}
+            continue
+        if not (name in {"CMakeLists.txt", "CMakePresets.json"} or
+                name.startswith(("launcher/", "buildconfig/", "program_info/", "cmake/", "nix/", ".github/"))):
+            continue
+        if path.suffix.lower() in {".qm", ".po", ".mo", ".apng", ".gif", ".mng", ".lottie"}:
+            yield {"path": name, "line": 1, "rule": "retired-launcher-asset"}
+        if path.suffix in SOURCE | {".ui", ".qrc", ".qss", ".svg", ".yml", ".yaml", ".json", ".txt"}:
+            yield from scan_launcher_features(name, path.read_text(errors="replace"))
+
+
 def check_applied(root):
     findings = []
     for path, line, rule, _ in inventory(root):
@@ -142,12 +196,16 @@ def check_applied(root):
     for name in ("launcher/ui/ViewLogWindow.cpp", "launcher/qtlogging.ini"):
         if (root / name).exists():
             findings.append({"path": name, "line": 1, "rule": "removed-launcher-logger"})
+    findings.extend(launcher_feature_findings(root))
     checks = {
         "launcher/CMakeLists.txt": ["QT_NO_DEBUG_OUTPUT QT_NO_INFO_OUTPUT", "ui/pages/instance/OtherLogsPage.cpp"],
         "launcher/minecraft/launch/LauncherPartLaunch.cpp": ["GameRuntimePaths::prepare", "&LoggedProcess::log", "m_process.start("],
         "launcher/minecraft/MinecraftInstance.cpp": ["GameRuntimePaths::setDefaults", "setWorkingDirectory(gameRoot())"],
         "launcher/LauncherPaths.h": [".freesm_launcher"],
-        "launcher/updater/prismupdater/PrismUpdater.cpp": ["installVerifiedAppImage("],
+        "launcher/Application.cpp": ["QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedStates));",
+                                     "QApplication::setEffectEnabled(Qt::UI_General, false);"],
+        "launcher/ui/themes/HintOverrideProxyStyle.cpp": ["SH_Widget_Animation_Duration", "SH_Widget_Animate"],
+        "launcher/launch/LaunchTask.cpp": ["->setMaxLines(getConsoleMaxLines(", "->setStopOnOverflow(shouldStopOnConsoleOverflow("],
     }
     for name, markers in checks.items():
         target = root / name
@@ -163,10 +221,11 @@ def main():
     parser.add_argument("--applied", action="store_true")
     parser.add_argument("--report", type=Path, required=True)
     args = parser.parse_args()
-    current = inventory(args.source)
     findings = []
-    for previous in args.compare:
-        findings.extend(new_findings(inventory(previous), current))
+    if args.compare:
+        current = inventory(args.source, omit_retired=True)
+        for previous in args.compare:
+            findings.extend(new_findings(inventory(previous, omit_retired=True), current))
     if args.applied:
         findings.extend(check_applied(args.source))
     findings = [dict(items) for items in sorted({tuple(item.items()) for item in findings})]

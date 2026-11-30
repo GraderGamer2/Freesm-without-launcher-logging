@@ -1,0 +1,3105 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 065de4234..11cb76f24 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -191,12 +191,6 @@ set(Launcher_VERSION_NAME4_COMMA "${Launcher_VERSION_MAJOR},${Launcher_VERSION_M
+ # Build platform.
+ set(Launcher_BUILD_PLATFORM "unknown" CACHE STRING "A short string identifying the platform that this build was built for. Only used to display in the about dialog.")
+ 
+-# Github repo URL with releases for updater
+-set(Launcher_UPDATER_GITHUB_REPO "https://github.com/FreesmTeam/FreesmLauncher" CACHE STRING "Base github URL for the updater.")
+-
+-# Name to help updater identify valid artifacts
+-set(Launcher_BUILD_ARTIFACT "" CACHE STRING "Artifact name to help the updater identify valid artifacts.")
+-
+ # The metadata server
+ set(Launcher_META_URL "https://meta.freesmlauncher.org/v1/" CACHE STRING "URL to fetch Launcher's meta files from.")
+ 
+@@ -209,10 +203,6 @@ set(Launcher_DISCORD_CLIENT_ID "1378362128125263882" CACHE STRING "Discord appli
+ # Bug tracker URL
+ set(Launcher_BUG_TRACKER_URL "https://github.com/GraderGamer2/Freesm-without-launcher-logging/issues" CACHE STRING "URL for the bug tracker.")
+ 
+-# Translations Platform URL
+-set(Launcher_TRANSLATIONS_URL "https://hosted.weblate.org/projects/freesmlauncher/freesmlauncher-launcher/" CACHE STRING "URL for the translations platform.")
+-set(Launcher_TRANSLATION_FILES_URL "https://i18n.prismlauncher.org/" CACHE STRING "URL for the translations files.")
+-
+ # Telegram Space
+ set(Launcher_TELEGRAM_URL "https://freesmlauncher.org/telegram" CACHE STRING "URL to the Telegram Chat")
+ 
+@@ -353,13 +343,6 @@ add_subdirectory(program_info)
+ 
+ ####################################### Install layout #######################################
+ 
+-set(Launcher_ENABLE_UPDATER NO)
+-set(Launcher_BUILD_UPDATER NO)
+-
+-if (NOT APPLE AND (NOT Launcher_UPDATER_GITHUB_REPO STREQUAL "" AND NOT Launcher_BUILD_ARTIFACT STREQUAL ""))
+-    set(Launcher_BUILD_UPDATER YES)
+-endif()
+-
+ if(NOT (UNIX AND APPLE))
+     # Install "portable.txt" if selected component is "portable"
+     install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/${Launcher_Portable_File}" DESTINATION "." COMPONENT portable EXCLUDE_FROM_ALL)
+@@ -382,17 +365,6 @@ if(UNIX AND APPLE)
+     set(MACOSX_BUNDLE_LONG_VERSION_STRING "${Launcher_VERSION_NAME}")
+     set(MACOSX_BUNDLE_ICON_FILE ${Launcher_Name}.icns)
+     set(MACOSX_BUNDLE_COPYRIGHT "${Launcher_Copyright_Mac}")
+-    set(MACOSX_SPARKLE_UPDATE_PUBLIC_KEY "v55ZWWD6QlPoXGV6VLzOTZxZUggWeE51X8cRQyQh6vA=" CACHE STRING "Public key for Sparkle update feed")
+-    set(MACOSX_SPARKLE_UPDATE_FEED_URL "https://freesmlauncher.org/feed/appcast" CACHE STRING "URL for Sparkle update feed")
+-
+-    set(MACOSX_SPARKLE_DOWNLOAD_URL "https://github.com/sparkle-project/Sparkle/releases/download/2.8.0/Sparkle-2.8.0.tar.xz" CACHE STRING "URL to Sparkle release archive")
+-    set(MACOSX_SPARKLE_SHA256 "fd5681ee92bf238aaac2d08214ceaf0cc8976e452d7f882d80bac1e61581f3b1" CACHE STRING "SHA256 checksum for Sparkle release archive")
+-    set(MACOSX_SPARKLE_DIR "${CMAKE_BINARY_DIR}/frameworks/Sparkle")
+-
+-    if(NOT MACOSX_SPARKLE_UPDATE_PUBLIC_KEY STREQUAL "" AND NOT MACOSX_SPARKLE_UPDATE_FEED_URL STREQUAL "")
+-        set(Launcher_ENABLE_UPDATER YES)
+-    endif()
+-
+     # Add the icon
+     install(FILES ${Launcher_Branding_ICNS} DESTINATION ${RESOURCES_DEST_DIR} RENAME ${Launcher_Name}.icns)
+ 
+diff --git a/CMakePresets.json b/CMakePresets.json
+index 8bc38aa48..cbe6cf9d2 100644
+--- a/CMakePresets.json
++++ b/CMakePresets.json
+@@ -13,7 +13,6 @@
+       "installDir": "install",
+       "generator": "Ninja Multi-Config",
+       "cacheVariables": {
+-        "Launcher_BUILD_ARTIFACT": "$penv{ARTIFACT_NAME}",
+         "Launcher_BUILD_PLATFORM": "$penv{BUILD_PLATFORM}",
+         "Launcher_ENABLE_JAVA_DOWNLOADER": "ON",
+         "ENABLE_LTO": "ON"
+diff --git a/buildconfig/BuildConfig.cpp.in b/buildconfig/BuildConfig.cpp.in
+index 26790db49..f0a878c01 100644
+--- a/buildconfig/BuildConfig.cpp.in
++++ b/buildconfig/BuildConfig.cpp.in
+@@ -61,9 +61,7 @@ Config::Config()
+     VERSION_CODENAME = "@Launcher_VERSION_CODENAME@";
+ 
+     BUILD_PLATFORM = "@Launcher_BUILD_PLATFORM@";
+-    BUILD_ARTIFACT = "@Launcher_BUILD_ARTIFACT@";
+     BUILD_DATE = "@Launcher_BUILD_TIMESTAMP@";
+-    UPDATER_GITHUB_REPO = "@Launcher_UPDATER_GITHUB_REPO@";
+ 
+     COMPILER_NAME = "@Launcher_COMPILER_NAME@";
+     COMPILER_VERSION = "@Launcher_COMPILER_VERSION@";
+@@ -72,14 +70,6 @@ Config::Config()
+     COMPILER_TARGET_SYSTEM_VERSION = "@Launcher_COMPILER_TARGET_SYSTEM_VERSION@";
+     COMPILER_TARGET_SYSTEM_PROCESSOR = "@Launcher_COMPILER_TARGET_PROCESSOR@";
+ 
+-    MAC_SPARKLE_PUB_KEY = "@MACOSX_SPARKLE_UPDATE_PUBLIC_KEY@";
+-    MAC_SPARKLE_APPCAST_URL = "@MACOSX_SPARKLE_UPDATE_FEED_URL@";
+-
+-    if (!MAC_SPARKLE_PUB_KEY.isEmpty() && !MAC_SPARKLE_APPCAST_URL.isEmpty()) {
+-        UPDATER_ENABLED = true;
+-    } else if (!UPDATER_GITHUB_REPO.isEmpty() && !BUILD_ARTIFACT.isEmpty()) {
+-        UPDATER_ENABLED = true;
+-    }
+ 
+ #cmakedefine01 Launcher_ENABLE_JAVA_DOWNLOADER
+     JAVA_DOWNLOADER_ENABLED = Launcher_ENABLE_JAVA_DOWNLOADER;
+@@ -122,8 +112,6 @@ Config::Config()
+     OPENAL_LIBRARY_NAME = "@Launcher_OPENAL_LIBRARY_NAME@";
+ 
+     BUG_TRACKER_URL = "@Launcher_BUG_TRACKER_URL@";
+-    TRANSLATIONS_URL = "@Launcher_TRANSLATIONS_URL@";
+-    TRANSLATION_FILES_URL = "@Launcher_TRANSLATION_FILES_URL@";
+     TELEGRAM_URL = "@Launcher_TELEGRAM_URL@";
+     DISCORD_URL = "@Launcher_DISCORD_URL@";
+     SUBREDDIT_URL = "@Launcher_SUBREDDIT_URL@";
+diff --git a/buildconfig/BuildConfig.h b/buildconfig/BuildConfig.h
+index 229d4541b..725054de7 100644
+--- a/buildconfig/BuildConfig.h
++++ b/buildconfig/BuildConfig.h
+@@ -67,19 +67,14 @@ class Config {
+ 
+     /**
+      * The version channel
+-     * This is used by the updater to determine what channel the current version came from.
+      */
+     QString VERSION_CHANNEL;
+ 
+-    bool UPDATER_ENABLED = false;
+     bool JAVA_DOWNLOADER_ENABLED = false;
+ 
+     /// A short string identifying this build's platform or distribution.
+     QString BUILD_PLATFORM;
+ 
+-    /// A short string identifying this build's valid artifacts int he updater. For example, "lin64" or "win32".
+-    QString BUILD_ARTIFACT;
+-
+     /// A string containing the build timestamp
+     QString BUILD_DATE;
+ 
+@@ -98,15 +93,6 @@ class Config {
+     /// A String identifying the compiler target processor
+     QString COMPILER_TARGET_SYSTEM_PROCESSOR;
+ 
+-    /// URL for the updater's channel
+-    QString UPDATER_GITHUB_REPO;
+-
+-    /// The public key used to sign releases for the Sparkle updater appcast
+-    QString MAC_SPARKLE_PUB_KEY;
+-
+-    /// URL for the Sparkle updater's appcast
+-    QString MAC_SPARKLE_APPCAST_URL;
+-
+     /// User-Agent to use.
+     QString USER_AGENT;
+ 
+@@ -179,7 +165,6 @@ class Config {
+     QString OPENAL_LIBRARY_NAME;
+ 
+     QString BUG_TRACKER_URL;
+-    QString TRANSLATIONS_URL;
+     QString TELEGRAM_URL;
+     QString DISCORD_URL;
+     QString SUBREDDIT_URL;
+@@ -188,7 +173,6 @@ class Config {
+     QString LIBRARY_BASE = "https://libraries.minecraft.net/";
+     QString IMGUR_BASE_URL = "https://api.imgur.com/3/";
+     QString LEGACY_FMLLIBS_BASE_URL;
+-    QString TRANSLATION_FILES_URL;
+ 
+     QString FTB_API_BASE_URL = "https://api.feed-the-beast.com/v1/modpacks/public";
+ 
+diff --git a/cmake/MacOSXBundleInfo.plist.in b/cmake/MacOSXBundleInfo.plist.in
+index 7295eebd8..1fbf77e8e 100644
+--- a/cmake/MacOSXBundleInfo.plist.in
++++ b/cmake/MacOSXBundleInfo.plist.in
+@@ -48,10 +48,6 @@
+     <string>public.app-category.games</string>
+     <key>NSHumanReadableCopyright</key>
+     <string>${MACOSX_BUNDLE_COPYRIGHT}</string>
+-    <key>SUPublicEDKey</key>
+-    <string>${MACOSX_SPARKLE_UPDATE_PUBLIC_KEY}</string>
+-    <key>SUFeedURL</key>
+-    <string>${MACOSX_SPARKLE_UPDATE_FEED_URL}</string>
+     <key>CFBundleDocumentTypes</key>
+     <array>
+         <dict>
+diff --git a/docs/README.md b/docs/README.md
+index 70c3e3c36..c61820568 100644
+--- a/docs/README.md
++++ b/docs/README.md
+@@ -34,9 +34,6 @@ Based on Prism Launcher **11.1.1**
+   <div align="center">
+     <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px;">
+       <img src="screenshots/freesmlauncher_home_screenshot.png" alt="Dark theme dashboard" width="512" />
+-      <img src="screenshots/freesmlauncher_home_screenshot_opacity.png" alt="Dashboard with opacity" width="512" />
+-      <img src="screenshots/freesmlauncher_home_mita.gif" alt="Mita catpack" width="512" />
+-      <img src="screenshots/freesmlauncher_home_maxwell.gif" alt="Maxwell catpack" width="512" />
+       <img src="screenshots/freesmlauncher_settings_accounts_screenshot.png" alt="Accounts settings" width="512" />
+       <img src="screenshots/freesmlauncher_instance_add_screenshot.png" alt="Add instance" width="512" />
+       <img src="screenshots/freesmlauncher_instance_settings_screenshot.png" alt="Instance settings" width="512" />
+@@ -112,14 +109,6 @@ If you found a bug or want to suggest a feature, please open an issue in [GitHub
+ 
+ [![r/FreesmLauncher](https://img.shields.io/reddit/subreddit-subscribers/freesmlauncher?style=for-the-badge&logo=reddit)](https://freesmlauncher.org/reddit)
+ 
+-## Translations
+-
+-Freesm Launcher uses Prism Launcher's translations at the moment.
+-
+-The translation effort for Prism Launcher is hosted on Weblate, and information about translating Prism Launcher is available at https://github.com/PrismLauncher/Translations.
+-
+-<!-- Freesm Launcher supports community translations via [Weblate](https://hosted.weblate.org/projects/freesmlauncher/). Help us translate or improve existing translations by visiting our [Weblate page](https://hosted.weblate.org/projects/freesmlauncher/) or our [GitHub Translations guide](https://github.com/FreesmTeam/Translations). -->
+-
+ ## Building from Source
+ 
+ To build Freesm Launcher yourself, see the [Prism Launcher build instructions](https://prismlauncher.org/wiki/development/build-instructions/) (Freesm uses the Garnix build system).
+diff --git a/docs/README_ru.md b/docs/README_ru.md
+index ea82bbcb5..2a5ed3975 100644
+--- a/docs/README_ru.md
++++ b/docs/README_ru.md
+@@ -34,9 +34,6 @@
+   <div align="center">
+     <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px;">
+       <img src="screenshots/freesmlauncher_home_screenshot.png" alt="Dark theme dashboard" width="512" />
+-      <img src="screenshots/freesmlauncher_home_screenshot_opacity.png" alt="Dashboard with opacity" width="512" />
+-      <img src="screenshots/freesmlauncher_home_mita.gif" alt="Mita catpack" width="512" />
+-      <img src="screenshots/freesmlauncher_home_maxwell.gif" alt="Maxwell catpack" width="512" />
+       <img src="screenshots/freesmlauncher_settings_accounts_screenshot.png" alt="Accounts settings" width="512" />
+       <img src="screenshots/freesmlauncher_instance_add_screenshot.png" alt="Add instance" width="512" />
+       <img src="screenshots/freesmlauncher_instance_settings_screenshot.png" alt="Instance settings" width="512" />
+@@ -112,14 +109,6 @@
+ 
+ [![r/FreesmLauncher](https://img.shields.io/reddit/subreddit-subscribers/freesmlauncher?style=for-the-badge&logo=reddit)](https://freesmlauncher.org/reddit)
+ 
+-## Переводы
+-
+-Freesm Launcher использует переводы Prism Launcher'а на данный момент.
+-
+-Переводы Prism Launcher хостятся на Weblate и вся информация об этом находится на https://github.com/PrismLauncher/Translations.
+-
+-<!-- Freesm Launcher supports community translations via [Weblate](https://hosted.weblate.org/projects/freesmlauncher/). Help us translate or improve existing translations by visiting our [Weblate page](https://hosted.weblate.org/projects/freesmlauncher/) or our [GitHub Translations guide](https://github.com/FreesmTeam/Translations). -->
+-
+ ## Сборка
+ 
+ Если вы хотите собрать Freesm Launcher самостоятельно, следуйте [инструкциям сборки Prism Launcher](https://prismlauncher.org/wiki/development/build-instructions/) (Freesm использует систему сборки Garnix).
+diff --git a/launcher/Application.cpp b/launcher/Application.cpp
+index e2623bbb1..0c8b1e95d 100644
+--- a/launcher/Application.cpp
++++ b/launcher/Application.cpp
+@@ -66,7 +66,6 @@
+ #include "ui/pages/global/AppearancePage.h"
+ #include "ui/pages/global/ExternalToolsPage.h"
+ #include "ui/pages/global/JavaPage.h"
+-#include "ui/pages/global/LanguagePage.h"
+ #include "ui/pages/global/LauncherPage.h"
+ #include "ui/pages/global/MinecraftPage.h"
+ #include "ui/pages/global/ProxyPage.h"
+@@ -74,7 +73,6 @@
+ #include "ui/setupwizard/AutoJavaWizardPage.h"
+ #include "ui/setupwizard/FlameApiKeyWizardPage.h"
+ #include "ui/setupwizard/JavaWizardPage.h"
+-#include "ui/setupwizard/LanguageWizardPage.h"
+ #include "ui/setupwizard/LoginWizardPage.h"
+ #include "ui/setupwizard/PasteWizardPage.h"
+ #include "ui/setupwizard/SetupWizard.h"
+@@ -94,7 +92,8 @@
+ 
+ #include <QAccessible>
+ #include <QCommandLineParser>
+-#include <QDate>
++#include <QDateTime>
++#include <QLocale>
+ #include <QDebug>
+ #include <QDir>
+ #include <QFileInfo>
+@@ -106,7 +105,6 @@
+ #include <QStringList>
+ #include <QStringLiteral>
+ #include <QStyleFactory>
+-#include <QTranslator>
+ #include <QWindow>
+ 
+ #include "InstanceList.h"
+@@ -116,7 +114,6 @@
+ #include "icons/IconList.h"
+ #include "net/HttpMetaCache.h"
+ 
+-#include "updater/ExternalUpdater.h"
+ 
+ #include "tools/JProfiler.h"
+ #include "tools/JVisualVM.h"
+@@ -126,7 +123,6 @@
+ #include "settings/Setting.h"
+ 
+ #include "meta/Index.h"
+-#include "translations/TranslationsModel.h"
+ 
+ #include "discord/DiscordIntegration.h"
+ 
+@@ -150,14 +146,6 @@
+ #include <sys/types.h>
+ #endif
+ 
+-#if defined(Q_OS_MAC)
+-#if defined(SPARKLE_ENABLED)
+-#include "updater/MacSparkleUpdater.h"
+-#endif
+-#else
+-#include "updater/PrismExternalUpdater.h"
+-#endif
+-
+ #if defined Q_OS_WIN32
+ #ifndef WIN32_LEAN_AND_MEAN
+ #define WIN32_LEAN_AND_MEAN
+@@ -206,36 +194,12 @@ void handleConfigMigration()
+ 
+ }  // namespace
+ 
+-std::tuple<QDateTime, QString, QString, QString, QString> read_lock_File(const QString& path)
+-{
+-    auto contents = QString(FS::read(path));
+-    auto lines = contents.split('\n');
+-
+-    QDateTime timestamp;
+-    QString from, to, target, data_path;
+-    for (auto line : lines) {
+-        auto index = line.indexOf("=");
+-        if (index < 0)
+-            continue;
+-        auto left = line.left(index);
+-        auto right = line.mid(index + 1);
+-        if (left.toLower() == "timestamp") {
+-            timestamp = QDateTime::fromString(right, Qt::ISODate);
+-        } else if (left.toLower() == "from") {
+-            from = right;
+-        } else if (left.toLower() == "to") {
+-            to = right;
+-        } else if (left.toLower() == "target") {
+-            target = right;
+-        } else if (left.toLower() == "data_path") {
+-            data_path = right;
+-        }
+-    }
+-    return std::make_tuple(timestamp, from, to, target, data_path);
+-}
+-
+ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
+ {
++    QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedStates));
++    QApplication::setEffectEnabled(Qt::UI_General, false);
++    QApplication::setCursorFlashTime(0);
++
+     setOrganizationName(BuildConfig.LAUNCHER_NAME);
+     setOrganizationDomain(BuildConfig.LAUNCHER_DOMAIN);
+     setApplicationName(BuildConfig.LAUNCHER_NAME);
+@@ -505,16 +469,9 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
+         handleConfigMigration();
+         m_settings.reset(new INISettingsObject(BuildConfig.LAUNCHER_CONFIGFILE));
+ 
+-        // Date
+-        QDate now = QDate::currentDate();
+-
+-        bool isWinter = now.month() >= 12 || now.month() <= 2;
+-
+         // Theming
+         m_settings->registerSetting("IconTheme", QString("fluent_dark"));
+         m_settings->registerSetting("ApplicationTheme", QString("freesm"));
+-        m_settings->registerSetting("BackgroundCat", QString("typescript"));
+-        m_settings->registerSetting("Snow", isWinter);
+ 
+         // Remembered state
+         m_settings->registerSetting("LastUsedGroupForNewInstance", QString());
+@@ -580,10 +537,6 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
+         // Editors
+         m_settings->registerSetting("JsonEditor", QString());
+ 
+-        // Language
+-        m_settings->registerSetting("Language", QString());
+-        m_settings->registerSetting("UseSystemLocale", false);
+-
+         // Console
+         m_settings->registerSetting("ShowConsole", false);
+         m_settings->registerSetting("AutoCloseConsole", false);
+@@ -669,9 +622,6 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
+         m_settings->registerSetting({ "PostExitCommand", "PostExitCmd" }, "");
+ 
+         // The cat
+-        m_settings->registerSetting("TheCat", true);
+-        m_settings->registerSetting("CatOpacity", 100);
+-        m_settings->registerSetting("CatFit", "fit");
+ 
+         m_settings->registerSetting("CopyIngameScreenshots", false);
+ 
+@@ -697,7 +647,6 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
+ 
+         m_settings->registerSetting("NewInstanceGeometry", "");
+ 
+-        m_settings->registerSetting("UpdateDialogGeometry", "");
+ 
+         m_settings->registerSetting("NewsGeometry", "");
+ 
+@@ -785,7 +734,6 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
+         {
+             m_globalSettingsProvider = std::make_unique<GenericPageProvider>(tr("Settings"));
+             m_globalSettingsProvider->addPage<LauncherPage>();
+-            m_globalSettingsProvider->addPage<LanguagePage>();
+             m_globalSettingsProvider->addPage<AppearancePage>();
+             m_globalSettingsProvider->addPage<MinecraftPage>();
+             m_globalSettingsProvider->addPage<JavaPage>();
+@@ -886,7 +834,6 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
+         m_metacache->addBase("FlameMods", QDir("cache/FlameMods").absolutePath());
+         m_metacache->addBase("ModrinthPacks", QDir("cache/ModrinthPacks").absolutePath());
+         m_metacache->addBase("ModrinthModpacks", QDir("cache/ModrinthModpacks").absolutePath());
+-        m_metacache->addBase("translations", QDir("translations").absolutePath());
+         m_metacache->addBase("meta", QDir("meta").absolutePath());
+         m_metacache->addBase("java", QDir("cache/java").absolutePath());
+         m_metacache->addBase("feed", QDir("cache/feed").absolutePath());
+@@ -894,14 +841,6 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
+         qInfo() << "<> Cache initialized.";
+     }
+ 
+-    // load translations
+-    {
+-        m_translations.reset(new TranslationsModel("translations"));
+-        m_translations->downloadIndex();
+-        qInfo() << "Your language is" << m_translations->selectedLanguage();
+-        qInfo() << "<> Translations loaded.";
+-    }
+-
+     // FIXME: what to do with these?
+     m_profilers.insert("jprofiler", std::shared_ptr<BaseProfilerFactory>(new JProfilerFactory()));
+     m_profilers.insert("jvisualvm", std::shared_ptr<BaseProfilerFactory>(new JVisualVMFactory()));
+@@ -930,87 +869,6 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
+ 
+     detectLibraries();
+ 
+-    // check update locks
+-    {
+-        auto update_lock = QFileInfo(FS::PathCombine(m_dataPath, ".prism_launcher_update.lock"));
+-        if (update_lock.exists()) {
+-            auto [timestamp, from, to, target, data_path] = read_lock_File(update_lock.absoluteFilePath());
+-            auto infoMsg = tr("This installation has a update lock file present at: %1\n"
+-                              "\n"
+-                              "Timestamp: %2\n"
+-                              "Updating from version %3 to %4\n"
+-                              "Target install path: %5\n"
+-                              "Data Path: %6"
+-                              "\n"
+-                              "This likely means that a update attempt failed. Please ensure your installation is in working order before "
+-                              "proceeding.\n"
+-                              "To delete this lock and proceed select \"Ignore\" below.")
+-                               .arg(update_lock.absoluteFilePath())
+-                               .arg(timestamp.toString(Qt::ISODate), from, to, target, data_path);
+-            auto msgBox = QMessageBox(QMessageBox::Warning, tr("Update In Progress"), infoMsg, QMessageBox::Ignore | QMessageBox::Abort);
+-            msgBox.setDefaultButton(QMessageBox::Abort);
+-            msgBox.setModal(true);
+-            msgBox.setMinimumWidth(460);
+-            msgBox.adjustSize();
+-            auto res = msgBox.exec();
+-            switch (res) {
+-                case QMessageBox::Ignore: {
+-                    FS::deletePath(update_lock.absoluteFilePath());
+-                    break;
+-                }
+-                case QMessageBox::Abort:
+-                    [[fallthrough]];
+-                default: {
+-                    qDebug() << "Exiting because update lockfile is present";
+-                    QMetaObject::invokeMethod(this, []() { exit(1); }, Qt::QueuedConnection);
+-                    return;
+-                }
+-            }
+-        }
+-
+-        auto update_fail_marker = QFileInfo(FS::PathCombine(m_dataPath, ".prism_launcher_update.fail"));
+-        if (update_fail_marker.exists()) {
+-            auto infoMsg = tr("An update attempt failed\n"
+-                              "\n"
+-                              "Please ensure your installation is in working order before "
+-                              "proceeding.");
+-            auto msgBox = QMessageBox(QMessageBox::Warning, tr("Update Failed"), infoMsg, QMessageBox::Ignore | QMessageBox::Abort);
+-            msgBox.setDefaultButton(QMessageBox::Abort);
+-            msgBox.setModal(true);
+-            msgBox.setMinimumWidth(460);
+-            msgBox.adjustSize();
+-            auto res = msgBox.exec();
+-            switch (res) {
+-                case QMessageBox::Ignore: {
+-                    FS::deletePath(update_fail_marker.absoluteFilePath());
+-                    break;
+-                }
+-                case QMessageBox::Abort:
+-                    [[fallthrough]];
+-                default: {
+-                    qDebug() << "Exiting because update lockfile is present";
+-                    QMetaObject::invokeMethod(this, []() { exit(1); }, Qt::QueuedConnection);
+-                    return;
+-                }
+-            }
+-        }
+-
+-        auto update_success_marker = QFileInfo(FS::PathCombine(m_dataPath, ".prism_launcher_update.success"));
+-        if (update_success_marker.exists()) {
+-            auto infoMsg = tr("Update succeeded\n"
+-                              "\n"
+-                              "You are now running %1.")
+-                               .arg(BuildConfig.printableVersionString());
+-            auto msgBox = new QMessageBox(QMessageBox::Information, tr("Update Succeeded"), infoMsg, QMessageBox::Ok);
+-            msgBox->setDefaultButton(QMessageBox::Ok);
+-            msgBox->setAttribute(Qt::WA_DeleteOnClose);
+-            msgBox->setMinimumWidth(460);
+-            msgBox->adjustSize();
+-            msgBox->open();
+-            FS::deletePath(update_success_marker.absoluteFilePath());
+-        }
+-    }
+-
+ #if defined(Q_OS_FREEBSD) || defined(Q_OS_OPENBSD)
+     // notify user if /tmp is mounted with `noexec` (#1693)
+     QString jvmArgs = m_settings->get("JvmArgs").toString();
+@@ -1070,7 +928,6 @@ bool Application::createSetupWizard()
+     }();
+     bool askjava = BuildConfig.JAVA_DOWNLOADER_ENABLED && !javaRequired && !settings()->get("AutomaticJavaDownload").toBool() &&
+                    !settings()->get("AutomaticJavaSwitch").toBool() && !settings()->get("UserAskedAboutAutomaticJavaDownload").toBool();
+-    bool languageRequired = settings()->get("Language").toString().isEmpty();
+     bool pasteInterventionRequired = settings()->get("PastebinURL") != "";
+     bool validWidgets = m_themeManager->isValidApplicationTheme(settings()->get("ApplicationTheme").toString());
+     bool validIcons = m_themeManager->isValidIconTheme(settings()->get("IconTheme").toString());
+@@ -1078,7 +935,7 @@ bool Application::createSetupWizard()
+     bool fetchFlameAPIKey = settings()->get("FlameKeyShouldBeFetchedOnStartup").toBool();
+     bool themeInterventionRequired = !validWidgets || !validIcons;
+     bool wizardRequired =
+-        javaRequired || languageRequired || pasteInterventionRequired || themeInterventionRequired || askjava || login || fetchFlameAPIKey;
++        javaRequired || pasteInterventionRequired || themeInterventionRequired || askjava || login || fetchFlameAPIKey;
+     if (wizardRequired) {
+         // set default theme after going into theme wizard
+         if (!validIcons)
+@@ -1097,10 +954,6 @@ bool Application::createSetupWizard()
+         m_themeManager->applyCurrentlySelectedTheme(true);
+ 
+         m_setupWizard = new SetupWizard(nullptr);
+-        if (languageRequired) {
+-            m_setupWizard->addPage(new LanguageWizardPage(m_setupWizard));
+-        }
+-
+         if (javaRequired) {
+             m_setupWizard->addPage(new JavaWizardPage(m_setupWizard));
+         } else if (askjava) {
+@@ -1130,26 +983,6 @@ bool Application::createSetupWizard()
+     return wizardRequired || login;
+ }
+ 
+-bool Application::updaterEnabled()
+-{
+-#if defined(Q_OS_MAC)
+-    return BuildConfig.UPDATER_ENABLED;
+-#else
+-    return BuildConfig.UPDATER_ENABLED && QFileInfo(FS::PathCombine(m_rootPath, updaterBinaryName())).isFile();
+-#endif
+-}
+-
+-QString Application::updaterBinaryName()
+-{
+-    auto exe_name = QStringLiteral("%1_updater").arg(BuildConfig.LAUNCHER_APP_BINARY_NAME);
+-#if defined Q_OS_WIN32
+-    exe_name.append(".exe");
+-#else
+-    exe_name.prepend("bin/");
+-#endif
+-    return exe_name;
+-}
+-
+ bool Application::event(QEvent* event)
+ {
+ #ifdef Q_OS_MACOS
+@@ -1228,19 +1061,6 @@ void Application::performMainStartupAction()
+         qDebug() << "<> Main window shown.";
+     }
+ 
+-    // initialize the updater
+-    if (updaterEnabled()) {
+-        qDebug() << "Initializing updater";
+-#ifdef Q_OS_MAC
+-#if defined(SPARKLE_ENABLED)
+-        m_updater.reset(new MacSparkleUpdater());
+-#endif
+-#else
+-        m_updater.reset(new PrismExternalUpdater(m_mainWindow, m_rootPath, m_dataPath));
+-#endif
+-        qDebug() << "<> Updater started.";
+-    }
+-
+     {  // delete instances tmp dirctory
+         auto instDir = m_settings->get("InstanceDir").toString();
+         const QString tempRoot = FS::PathCombine(instDir, ".tmp");
+@@ -1335,11 +1155,6 @@ void Application::messageReceived(const QByteArray& message)
+     }
+ }
+ 
+-TranslationsModel* Application::translations()
+-{
+-    return m_translations.get();
+-}
+-
+ JavaInstallList* Application::javalist()
+ {
+     if (!m_javalist) {
+@@ -1379,9 +1194,7 @@ bool Application::launch(BaseInstance* instance,
+                          MinecraftAccountPtr accountToUse,
+                          const QString& offlineName)
+ {
+-    if (m_updateRunning) {
+-        qDebug() << "Cannot launch instances while an update is running. Please try again when updates are completed.";
+-    } else if (instance->canLaunch()) {
++    if (instance->canLaunch()) {
+         QMutexLocker locker(&m_instanceExtrasMutex);
+         auto& extras = m_instanceExtras[instance->id()];
+         auto window = extras.window;
+@@ -1443,9 +1256,6 @@ void Application::closeCurrentWindow()
+ void Application::addRunningInstance()
+ {
+     m_runningInstances++;
+-    if (m_runningInstances == 1) {
+-        emit updateAllowedChanged(false);
+-    }
+ }
+ 
+ void Application::subRunningInstance()
+@@ -1455,9 +1265,6 @@ void Application::subRunningInstance()
+         return;
+     }
+     m_runningInstances--;
+-    if (m_runningInstances == 0) {
+-        emit updateAllowedChanged(true);
+-    }
+ }
+ 
+ bool Application::shouldExitNow() const
+@@ -1465,16 +1272,6 @@ bool Application::shouldExitNow() const
+     return m_runningInstances == 0 && m_openWindows == 0;
+ }
+ 
+-bool Application::updatesAreAllowed()
+-{
+-    return m_runningInstances == 0;
+-}
+-
+-void Application::updateIsRunning(bool running)
+-{
+-    m_updateRunning = running;
+-}
+-
+ void Application::controllerFinished()
+ {
+     auto controller = qobject_cast<LaunchController*>(sender());
+@@ -1534,7 +1331,6 @@ MainWindow* Application::showMainWindow(bool minimized)
+         }
+ 
+         m_mainWindow->checkInstancePathForProblems();
+-        connect(this, &Application::updateAllowedChanged, m_mainWindow, &MainWindow::updatesAllowedChanged);
+         connect(m_mainWindow, &MainWindow::isClosing, this, &Application::on_windowClose);
+         m_openWindows++;
+     }
+@@ -1833,17 +1629,6 @@ bool Application::handleDataMigration(const QString& currentData,
+     return true;
+ }
+ 
+-void Application::triggerUpdateCheck()
+-{
+-    if (m_updater) {
+-        qDebug() << "Checking for updates.";
+-        m_updater->setBetaAllowed(false);  // There are no other channels than stable
+-        m_updater->checkForUpdates();
+-    } else {
+-        qDebug() << "Updater not available.";
+-    }
+-}
+-
+ QUrl Application::normalizeImportUrl(const QString& url)
+ {
+     auto local_file = QFileInfo(url);
+diff --git a/launcher/Application.h b/launcher/Application.h
+index e287ffd15..2913ca1a5 100644
+--- a/launcher/Application.h
++++ b/launcher/Application.h
+@@ -67,10 +67,8 @@ class AccountList;
+ class IconList;
+ class QNetworkAccessManager;
+ class JavaInstallList;
+-class ExternalUpdater;
+ class BaseProfilerFactory;
+ class BaseDetachedToolFactory;
+-class TranslationsModel;
+ class ITheme;
+ class MCEditTool;
+ class ThemeManager;
+@@ -126,11 +124,8 @@ class Application : public QApplication {
+ 
+     ThemeManager* themeManager() { return m_themeManager.get(); }
+ 
+-    ExternalUpdater* updater() { return m_updater.get(); }
+ 
+-    void triggerUpdateCheck();
+ 
+-    TranslationsModel* translations();
+ 
+     JavaInstallList* javalist();
+ 
+@@ -194,22 +189,15 @@ class Application : public QApplication {
+     InstanceWindow* showInstanceWindow(BaseInstance* instance, QString page = QString());
+     MainWindow* showMainWindow(bool minimized = false);
+ 
+-    void updateIsRunning(bool running);
+-    bool updatesAreAllowed();
+ 
+     void ShowGlobalSettings(class QWidget* parent, QString open_page = QString());
+ 
+-    bool updaterEnabled();
+-    QString updaterBinaryName();
+ 
+     QUrl normalizeImportUrl(const QString& url);
+ 
+    signals:
+-    void updateAllowedChanged(bool status);
+     void globalSettingsAboutToOpen();
+     void globalSettingsApplied();
+-    int currentCatChanged(int index);
+-    void currentSnowChanged(bool visible);
+ 
+     void oauthReplyRecieved(QVariantMap);
+ 
+@@ -254,7 +242,6 @@ class Application : public QApplication {
+ 
+     std::unique_ptr<QNetworkAccessManager> m_network;
+ 
+-    std::unique_ptr<ExternalUpdater> m_updater;
+     std::unique_ptr<AccountList> m_accounts;
+ 
+     std::unique_ptr<HttpMetaCache> m_metacache;
+@@ -264,7 +251,6 @@ class Application : public QApplication {
+     std::unique_ptr<InstanceList> m_instances;
+     std::unique_ptr<IconList> m_icons;
+     std::unique_ptr<JavaInstallList> m_javalist;
+-    std::unique_ptr<TranslationsModel> m_translations;
+     std::unique_ptr<GenericPageProvider> m_globalSettingsProvider;
+     std::unique_ptr<MCEditTool> m_mcedit;
+     QSet<QString> m_features;
+@@ -294,7 +280,6 @@ class Application : public QApplication {
+     // main state variables
+     size_t m_openWindows = 0;
+     size_t m_runningInstances = 0;
+-    bool m_updateRunning = false;
+ 
+     // main window, if any
+     MainWindow* m_mainWindow = nullptr;
+diff --git a/launcher/CMakeLists.txt b/launcher/CMakeLists.txt
+index bd51a81ea..95af5e916 100644
+--- a/launcher/CMakeLists.txt
++++ b/launcher/CMakeLists.txt
+@@ -184,21 +184,6 @@ set(LAUNCH_SOURCES
+     logs/LogParser.h
+ )
+ 
+-# Old update system
+-set(UPDATE_SOURCES
+-    updater/ExternalUpdater.h
+-)
+-
+-set(MAC_UPDATE_SOURCES
+-    updater/MacSparkleUpdater.h
+-    updater/MacSparkleUpdater.mm
+-)
+-
+-set(PRISM_UPDATE_SOURCES
+-    updater/PrismExternalUpdater.h
+-    updater/PrismExternalUpdater.cpp
+-)
+-
+ # Backend for the news bar... there's usually no news.
+ set(NEWS_SOURCES
+     # News System
+@@ -485,13 +470,6 @@ set(JAVA_SOURCES
+     ui/java/VersionList.cpp
+ )
+ 
+-set(TRANSLATIONS_SOURCES
+-    translations/TranslationsModel.h
+-    translations/TranslationsModel.cpp
+-    translations/POTranslator.h
+-    translations/POTranslator.cpp
+-)
+-
+ set(TOOLS_SOURCES
+     # Tools
+     tools/BaseExternalTool.cpp
+@@ -640,66 +618,6 @@ set(LINKEXE_SOURCES
+     DesktopServices.cpp
+ )
+ 
+-set(PRISMUPDATER_SOURCES
+-    updater/prismupdater/PrismUpdater.h
+-    updater/prismupdater/PrismUpdater.cpp
+-    updater/prismupdater/UpdaterDialogs.h
+-    updater/prismupdater/UpdaterDialogs.cpp
+-    updater/prismupdater/GitHubRelease.h
+-    updater/prismupdater/GitHubRelease.cpp
+-
+-    Json.h
+-    Json.cpp
+-    FileSystem.h
+-    FileSystem.cpp
+-    StringUtils.h
+-    StringUtils.cpp
+-    DesktopServices.h
+-    DesktopServices.cpp
+-    Version.h
+-    Version.cpp
+-    Markdown.h
+-    Markdown.cpp
+-
+-    # Zip
+-    MMCZip.h
+-    MMCZip.cpp
+-    archive/ArchiveReader.cpp
+-    archive/ArchiveReader.h
+-    archive/ArchiveWriter.cpp
+-    archive/ArchiveWriter.h
+-
+-    # Time
+-    MMCTime.h
+-    MMCTime.cpp
+-
+-    net/ByteArraySink.h
+-    net/ChecksumValidator.h
+-    net/Download.cpp
+-    net/Download.h
+-    net/FileSink.cpp
+-    net/FileSink.h
+-    net/HttpMetaCache.cpp
+-    net/HttpMetaCache.h
+-    net/Logging.h
+-    net/Logging.cpp
+-    net/NetRequest.cpp
+-    net/NetRequest.h
+-    net/NetJob.cpp
+-    net/NetJob.h
+-    net/NetUtils.h
+-    net/Sink.h
+-    net/Validator.h
+-    net/HeaderProxy.h
+-    net/RawHeaderProxy.h
+-
+-    ui/dialogs/ProgressDialog.cpp
+-    ui/dialogs/ProgressDialog.h
+-    ui/widgets/SubTaskProgressBar.h
+-    ui/widgets/SubTaskProgressBar.cpp
+-
+-)
+-
+ set(DISCORD_SOURCES
+     discord/DiscordIntegration.h
+     discord/DiscordIntegration.cpp
+@@ -712,14 +630,6 @@ set(DISCORD_SOURCES
+     discord/RunningInstance.h
+ )
+ 
+-if (WIN32)
+-    set(PRISMUPDATER_SOURCES
+-        console/WindowsConsole.h
+-        console/WindowsConsole.cpp
+-        ${PRISMUPDATER_SOURCES}
+-    )
+-endif()
+-
+ ######## Logging categories ########
+ 
+ ecm_qt_declare_logging_category(CORE_SOURCES
+@@ -809,14 +719,12 @@ set(LOGIC_SOURCES
+     ${CORE_SOURCES}
+     ${NET_SOURCES}
+     ${LAUNCH_SOURCES}
+-    ${UPDATE_SOURCES}
+     ${NEWS_SOURCES}
+     ${MINECRAFT_SOURCES}
+     ${SCREENSHOTS_SOURCES}
+     ${TASKS_SOURCES}
+     ${SETTINGS_SOURCES}
+     ${JAVA_SOURCES}
+-    ${TRANSLATIONS_SOURCES}
+     ${TOOLS_SOURCES}
+     ${META_SOURCES}
+     ${ICONS_SOURCES}
+@@ -830,12 +738,6 @@ set(LOGIC_SOURCES
+     ${DISCORD_SOURCES}
+ )
+ 
+-if(APPLE AND Launcher_ENABLE_UPDATER)
+-    set (LOGIC_SOURCES ${LOGIC_SOURCES} ${MAC_UPDATE_SOURCES})
+-else()
+-    set (LOGIC_SOURCES ${LOGIC_SOURCES} ${PRISM_UPDATE_SOURCES})
+-endif()
+-
+ SET(LAUNCHER_SOURCES
+     # Application base
+     Application.h
+@@ -906,8 +808,6 @@ SET(LAUNCHER_SOURCES
+     ui/setupwizard/FlameApiKeyWizardPage.h
+     ui/setupwizard/JavaWizardPage.cpp
+     ui/setupwizard/JavaWizardPage.h
+-    ui/setupwizard/LanguageWizardPage.cpp
+-    ui/setupwizard/LanguageWizardPage.h
+     ui/setupwizard/PasteWizardPage.cpp
+     ui/setupwizard/PasteWizardPage.h
+     ui/setupwizard/ThemeWizardPage.h
+@@ -941,10 +841,6 @@ SET(LAUNCHER_SOURCES
+     ui/themes/IconTheme.h
+     ui/themes/ThemeManager.cpp
+     ui/themes/ThemeManager.h
+-    ui/themes/CatPack.cpp
+-    ui/themes/CatPack.h
+-    ui/themes/CatPainter.cpp
+-    ui/themes/CatPainter.h
+ 
+     # Processes
+     LaunchMode.h
+@@ -1010,8 +906,6 @@ SET(LAUNCHER_SOURCES
+     ui/pages/global/ExternalToolsPage.h
+     ui/pages/global/JavaPage.cpp
+     ui/pages/global/JavaPage.h
+-    ui/pages/global/LanguagePage.cpp
+-    ui/pages/global/LanguagePage.h
+     ui/pages/global/MinecraftPage.h
+     ui/pages/global/LauncherPage.cpp
+     ui/pages/global/LauncherPage.h
+@@ -1196,8 +1090,6 @@ SET(LAUNCHER_SOURCES
+     ui/widgets/JavaWizardWidget.h
+     ui/widgets/LabeledToolButton.cpp
+     ui/widgets/LabeledToolButton.h
+-    ui/widgets/LanguageSelectionWidget.cpp
+-    ui/widgets/LanguageSelectionWidget.h
+     ui/widgets/LogView.cpp
+     ui/widgets/LogView.h
+     ui/widgets/InfoFrame.cpp
+@@ -1257,8 +1149,6 @@ if (NOT Apple)
+     set(LAUNCHER_SOURCES
+     ${LAUNCHER_SOURCES}
+ 
+-    ui/dialogs/UpdateAvailableDialog.h
+-    ui/dialogs/UpdateAvailableDialog.cpp
+ )
+ endif()
+ 
+@@ -1348,7 +1238,6 @@ qt_wrap_ui(LAUNCHER_UI
+ )
+ 
+ qt_wrap_ui(PRISM_UPDATE_UI
+-    ui/dialogs/UpdateAvailableDialog.ui
+ )
+ 
+ if (NOT Apple)
+@@ -1356,7 +1245,6 @@ if (NOT Apple)
+ endif()
+ 
+ qt_add_resources(LAUNCHER_RESOURCES
+-    resources/backgrounds/backgrounds.qrc
+     resources/multimc/multimc.qrc
+     resources/pe_dark/pe_dark.qrc
+     resources/pe_light/pe_light.qrc
+@@ -1375,12 +1263,6 @@ qt_add_resources(LAUNCHER_RESOURCES
+     "${CMAKE_CURRENT_BINARY_DIR}/../${Launcher_Branding_LogoQRC}"
+ )
+ 
+-qt_wrap_ui(PRISMUPDATER_UI
+-    updater/prismupdater/SelectReleaseDialog.ui
+-    ui/widgets/SubTaskProgressBar.ui
+-    ui/dialogs/ProgressDialog.ui
+-)
+-
+ ######## Windows resource files ########
+ if(WIN32)
+     set(LAUNCHER_RCS ${CMAKE_CURRENT_BINARY_DIR}/../${Launcher_Branding_WindowsRC})
+@@ -1464,23 +1346,12 @@ if(APPLE)
+     set(CMAKE_MACOSX_RPATH 1)
+     set(CMAKE_INSTALL_RPATH "@loader_path/../Frameworks/")
+ 
+-    if(Launcher_ENABLE_UPDATER)
+-        file(DOWNLOAD ${MACOSX_SPARKLE_DOWNLOAD_URL} ${CMAKE_BINARY_DIR}/Sparkle.tar.xz EXPECTED_HASH SHA256=${MACOSX_SPARKLE_SHA256})
+-        file(ARCHIVE_EXTRACT INPUT ${CMAKE_BINARY_DIR}/Sparkle.tar.xz DESTINATION ${CMAKE_BINARY_DIR}/frameworks/Sparkle)
+-
+-        find_library(SPARKLE_FRAMEWORK Sparkle "${CMAKE_BINARY_DIR}/frameworks/Sparkle")
+-        add_compile_definitions(SPARKLE_ENABLED)
+-    endif()
+-
+     target_link_libraries(Launcher_logic
+         "-framework AppKit"
+         "-framework Carbon"
+         "-framework Foundation"
+         "-framework ApplicationServices"
+     )
+-    if(Launcher_ENABLE_UPDATER)
+-        target_link_libraries(Launcher_logic ${SPARKLE_FRAMEWORK})
+-    endif()
+ endif()
+ 
+ add_executable(${Launcher_Name} MACOSX_BUNDLE WIN32 main.cpp ${LAUNCHER_RCS})
+@@ -1516,58 +1387,6 @@ if(CMAKE_CXX_LINKER_SUPPORTS_PDB)
+     install(FILES $<TARGET_PDB_FILE:${Launcher_Name}> DESTINATION ${BINARY_DEST_DIR} OPTIONAL)
+ endif()
+ 
+-if(Launcher_BUILD_UPDATER)
+-    # Updater
+-    add_library(prism_updater_logic STATIC ${PRISMUPDATER_SOURCES} ${TASKS_SOURCES} ${PRISMUPDATER_UI})
+-    target_include_directories(prism_updater_logic PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+-
+-    if(${Launcher_USE_PCH})
+-        target_precompile_headers(prism_updater_logic PRIVATE ${PRECOMPILED_HEADERS})
+-    endif()
+-
+-    target_link_libraries(prism_updater_logic
+-        ${ZLIB_LIBRARIES}
+-        BuildConfig
+-        Qt${QT_VERSION_MAJOR}::Widgets
+-        Qt${QT_VERSION_MAJOR}::Core
+-        Qt${QT_VERSION_MAJOR}::Network
+-        ${Launcher_QT_LIBS}
+-        cmark::cmark
+-    )
+-    if(TARGET PkgConfig::libarchive)
+-        target_link_libraries(prism_updater_logic PkgConfig::libarchive)
+-    else()
+-        target_link_libraries(prism_updater_logic LibArchive::LibArchive)
+-    endif()
+-
+-    add_executable("${Launcher_Name}_updater" WIN32 updater/prismupdater/updater_main.cpp)
+-    target_sources("${Launcher_Name}_updater" PRIVATE updater/prismupdater/updater.exe.manifest)
+-    target_link_libraries("${Launcher_Name}_updater" prism_updater_logic)
+-
+-    if(${Launcher_USE_PCH})
+-        target_precompile_headers("${Launcher_Name}_updater" REUSE_FROM prism_updater_logic)
+-    endif()
+-
+-    if(DEFINED Launcher_APP_BINARY_NAME)
+-        set_target_properties("${Launcher_Name}_updater" PROPERTIES OUTPUT_NAME "${Launcher_APP_BINARY_NAME}_updater")
+-    endif()
+-    if(DEFINED Launcher_BINARY_RPATH)
+-        SET_TARGET_PROPERTIES("${Launcher_Name}_updater" PROPERTIES INSTALL_RPATH "${Launcher_BINARY_RPATH}")
+-    endif()
+-
+-    install(TARGETS "${Launcher_Name}_updater"
+-        BUNDLE DESTINATION "." COMPONENT Runtime
+-        LIBRARY DESTINATION ${LIBRARY_DEST_DIR} COMPONENT Runtime
+-        RUNTIME DESTINATION ${BINARY_DEST_DIR} COMPONENT Runtime
+-        FRAMEWORK DESTINATION ${FRAMEWORK_DEST_DIR} COMPONENT Runtime
+-    )
+-
+-    # Deploy PDBs
+-    if(CMAKE_CXX_LINKER_SUPPORTS_PDB)
+-        install(FILES $<TARGET_PDB_FILE:${Launcher_Name}_updater> DESTINATION ${BINARY_DEST_DIR} OPTIONAL)
+-    endif()
+-endif()
+-
+ if(WIN32 OR (DEFINED Launcher_BUILD_FILELINKER AND Launcher_BUILD_FILELINKER))
+     # File link
+     add_library(filelink_logic STATIC ${LINKEXE_SOURCES})
+@@ -1623,13 +1442,6 @@ if(WIN32 OR (DEFINED Launcher_BUILD_FILELINKER AND Launcher_BUILD_FILELINKER))
+     endif()
+ endif()
+ 
+-if (UNIX AND APPLE AND Launcher_ENABLE_UPDATER)
+-    # Add Sparkle updater
+-    # It has to be copied here instead of just allowing fixup_bundle to install it, otherwise essential parts of
+-    # the framework aren't installed
+-    install(DIRECTORY ${MACOSX_SPARKLE_DIR}/Sparkle.framework DESTINATION ${FRAMEWORK_DEST_DIR} USE_SOURCE_PERMISSIONS)
+-endif()
+-
+ # Set basic compiler warning/error flags for all targets
+ get_property(Launcher_TARGETS DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} PROPERTY BUILDSYSTEM_TARGETS)
+ foreach(target ${Launcher_TARGETS})
+@@ -1765,7 +1577,7 @@ if(CLANG_FORMAT)
+     message(STATUS "Creating clang-format target")
+     add_custom_target(
+         clang-format
+-        COMMAND ${CLANG_FORMAT} -i --style=file:${CMAKE_SOURCE_DIR}/.clang-format ${LOGIC_SOURCES} ${LAUNCHER_SOURCES} ${PRISMUPDATER_SOURCES} ${LINKEXE_SOURCES} ${PRECOMPILED_HEADERS}
++        COMMAND ${CLANG_FORMAT} -i --style=file:${CMAKE_SOURCE_DIR}/.clang-format ${LOGIC_SOURCES} ${LAUNCHER_SOURCES} ${LINKEXE_SOURCES} ${PRECOMPILED_HEADERS}
+         WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
+     )
+ else()
+diff --git a/launcher/FreesmDataMigration.cpp b/launcher/FreesmDataMigration.cpp
+index 2e5f0fc9a..c5aa54cb5 100644
+--- a/launcher/FreesmDataMigration.cpp
++++ b/launcher/FreesmDataMigration.cpp
+@@ -84,7 +84,7 @@ QString migrateFreesmData(const QString &sourcePath, const QString &destinationP
+     for (const auto &entry : source.entryInfoList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot)) {
+         const auto name = entry.fileName();
+         if (name == "logs" || name == "qtlogging.ini" || name == "live.check" || name.startsWith(".prism_launcher_update")
+-            || launcherLog.match(name).hasMatch()) {
++            || name == "catpacks" || name == "translations" || name == "updates" || launcherLog.match(name).hasMatch()) {
+             continue;
+         }
+         std::error_code error;
+diff --git a/launcher/main.cpp b/launcher/main.cpp
+index 43f756d1e..09bac36cc 100644
+--- a/launcher/main.cpp
++++ b/launcher/main.cpp
+@@ -54,7 +54,6 @@ int main(int argc, char* argv[])
+         case Application::StartingUp:
+         case Application::Initialized: {
+             Q_INIT_RESOURCE(multimc);
+-            Q_INIT_RESOURCE(backgrounds);
+             Q_INIT_RESOURCE(documents);
+             Q_INIT_RESOURCE(freesmlauncher);
+ 
+diff --git a/launcher/net/NetRequest.cpp b/launcher/net/NetRequest.cpp
+index db8ae45db..683d0514b 100644
+--- a/launcher/net/NetRequest.cpp
++++ b/launcher/net/NetRequest.cpp
+@@ -274,7 +274,7 @@ void NetRequest::handleAutoRetry(int64_t delay)
+         m_state = State::Failed;
+         auto retryAfter = QDateTime::currentDateTime().addSecs(delay);
+         emitFailed(tr("Request Rate Limited for %n second(s): Retry After %1", "seconds", delay)
+-                       .arg(retryAfter.toLocalTime().toString(QLocale::system().dateTimeFormat(QLocale::ShortFormat))));
++                       .arg(retryAfter.toLocalTime().toString(QLocale().dateTimeFormat(QLocale::ShortFormat))));
+         return;
+     } else {
+         qCDebug(logCat) << getUid().toString() << "Retyring Request in" << delay << "seconds";
+diff --git a/launcher/resources/flat/flat.qrc b/launcher/resources/flat/flat.qrc
+index 2cc9f46f5..d2cb6d553 100644
+--- a/launcher/resources/flat/flat.qrc
++++ b/launcher/resources/flat/flat.qrc
+@@ -5,7 +5,6 @@
+         <file>scalable/about.svg</file>
+         <file>scalable/accounts.svg</file>
+         <file>scalable/bug.svg</file>
+-        <file>scalable/cat.svg</file>
+         <file>scalable/centralmods.svg</file>
+         <file>scalable/checkupdate.svg</file>
+         <file>scalable/copy.svg</file>
+diff --git a/launcher/resources/flat_white/flat_white.qrc b/launcher/resources/flat_white/flat_white.qrc
+index b57c576f4..ef94364ef 100644
+--- a/launcher/resources/flat_white/flat_white.qrc
++++ b/launcher/resources/flat_white/flat_white.qrc
+@@ -5,7 +5,6 @@
+         <file>scalable/about.svg</file>
+         <file>scalable/accounts.svg</file>
+         <file>scalable/bug.svg</file>
+-        <file>scalable/cat.svg</file>
+         <file>scalable/centralmods.svg</file>
+         <file>scalable/checkupdate.svg</file>
+         <file>scalable/copy.svg</file>
+diff --git a/launcher/resources/fluent/fluent.qrc b/launcher/resources/fluent/fluent.qrc
+index fc3d72fc1..45dd0e09f 100644
+--- a/launcher/resources/fluent/fluent.qrc
++++ b/launcher/resources/fluent/fluent.qrc
+@@ -5,7 +5,6 @@
+         <file>scalable/about.svg</file>
+         <file>scalable/accounts.svg</file>
+         <file>scalable/bug.svg</file>
+-        <file>scalable/cat.svg</file>
+         <file>scalable/centralmods.svg</file>
+         <file>scalable/checkupdate.svg</file>
+         <file>scalable/copy.svg</file>
+diff --git a/launcher/resources/fluent_dark/fluent_dark.qrc b/launcher/resources/fluent_dark/fluent_dark.qrc
+index aabe99da4..8ab740561 100644
+--- a/launcher/resources/fluent_dark/fluent_dark.qrc
++++ b/launcher/resources/fluent_dark/fluent_dark.qrc
+@@ -5,7 +5,6 @@
+         <file>scalable/about.svg</file>
+         <file>scalable/accounts.svg</file>
+         <file>scalable/bug.svg</file>
+-        <file>scalable/cat.svg</file>
+         <file>scalable/centralmods.svg</file>
+         <file>scalable/checkupdate.svg</file>
+         <file>scalable/copy.svg</file>
+diff --git a/launcher/resources/multimc/multimc.qrc b/launcher/resources/multimc/multimc.qrc
+index 7d9d9b79d..6bae2756d 100644
+--- a/launcher/resources/multimc/multimc.qrc
++++ b/launcher/resources/multimc/multimc.qrc
+@@ -70,12 +70,6 @@
+         <file>scalable/datapacks.svg</file>
+ 
+         <!-- The cat button. Freeware, http://findicons.com/icon/73096/black_cat -->
+-        <file>16x16/cat.png</file>
+-        <file>22x22/cat.png</file>
+-        <file>24x24/cat.png</file>
+-        <file>32x32/cat.png</file>
+-        <file>48x48/cat.png</file>
+-        <file>64x64/cat.png</file>
+ 
+         <!-- Show mods folder. LGPL3 http://openiconlibrary.sourceforge.net/gallery2/?./Icons/places/oxygen-style/folder-favorites.png -->
+         <file>scalable/centralmods.svg</file>
+diff --git a/launcher/ui/GuiUtil.cpp b/launcher/ui/GuiUtil.cpp
+index bee0bf6ea..d1a11ed7a 100644
+--- a/launcher/ui/GuiUtil.cpp
++++ b/launcher/ui/GuiUtil.cpp
+@@ -41,7 +41,10 @@
+ #include <QBuffer>
+ #include <QClipboard>
+ #include <QFileDialog>
++#include <QProgressBar>
+ #include <QStandardPaths>
++#include <algorithm>
++#include <limits>
+ 
+ #include "FileSystem.h"
+ #include "logs/AnonymizeLog.h"
+@@ -80,6 +83,24 @@ QString truncateLogForMclogs(const QString& logContent)
+     return logContent;
+ }
+ 
++void GuiUtil::setProgress(QProgressBar& bar, qint64 current, qint64 total)
++{
++    if (total <= 0) {
++        // Keep the bar empty while the task has no estimate. A 0–0 range animates in Qt.
++        bar.setRange(0, 1);
++        bar.reset();
++        return;
++    }
++
++    current = std::clamp(current, qint64{0}, total);
++    constexpr auto max = std::numeric_limits<int>::max();
++    const auto limit = static_cast<int>(std::min<qint64>(total, max));
++    const auto value = total <= max ? static_cast<int>(current)
++                                    : static_cast<int>((static_cast<long double>(current) / total) * limit);
++    bar.setRange(0, limit);
++    bar.setValue(value);
++}
++
+ QString GuiUtil::fetchFlameKey(QWidget* parentWidget)
+ {
+     ProgressDialog prog(parentWidget);
+diff --git a/launcher/ui/GuiUtil.h b/launcher/ui/GuiUtil.h
+index c9a8a7792..545051a8b 100644
+--- a/launcher/ui/GuiUtil.h
++++ b/launcher/ui/GuiUtil.h
+@@ -4,10 +4,13 @@
+ #include <QWidget>
+ #include <optional>
+ 
++class QProgressBar;
++
+ namespace GuiUtil {
+ QString fetchFlameKey(QWidget* parentWidget = nullptr);    
+ std::optional<QString> uploadPaste(const QString& name, const QFileInfo& filePath, QWidget* parentWidget);
+ std::optional<QString> uploadPaste(const QString& name, const QString& data, QWidget* parentWidget);
++void setProgress(QProgressBar& bar, qint64 current, qint64 total);
+ void setClipboardText(QString text);
+ QStringList BrowseForFiles(QString context, QString caption, QString filter, QString defaultPath, QWidget* parentWidget);
+ QString BrowseForFile(QString context, QString caption, QString filter, QString defaultPath, QWidget* parentWidget);
+diff --git a/launcher/ui/MainWindow.cpp b/launcher/ui/MainWindow.cpp
+index cecde2d55..9a64d6c22 100644
+--- a/launcher/ui/MainWindow.cpp
++++ b/launcher/ui/MainWindow.cpp
+@@ -89,7 +89,6 @@
+ #include <net/NetJob.h>
+ #include <news/NewsChecker.h>
+ #include <tools/BaseProfiler.h>
+-#include <updater/ExternalUpdater.h>
+ #include "InstanceWindow.h"
+ 
+ #include "ui/GuiUtil.h"
+@@ -199,7 +198,6 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
+         helpMenuButton = dynamic_cast<QToolButton*>(ui->mainToolBar->widgetForAction(ui->actionHelpButton));
+         ui->actionHelpButton->setMenu(new QMenu(this));
+         ui->actionHelpButton->menu()->addActions(ui->helpMenu->actions());
+-        ui->actionHelpButton->menu()->removeAction(ui->actionCheckUpdate);
+         helpMenuButton->setPopupMode(QToolButton::InstantPopup);
+ 
+         auto accountMenuButton = dynamic_cast<QToolButton*>(ui->mainToolBar->widgetForAction(ui->actionAccountsButton));
+@@ -219,7 +217,6 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
+         ui->actionDISCORD->setVisible(!BuildConfig.DISCORD_URL.isEmpty());
+         ui->actionREDDIT->setVisible(!BuildConfig.SUBREDDIT_URL.isEmpty());
+ 
+-        ui->actionCheckUpdate->setVisible(APPLICATION->updaterEnabled());
+ 
+ #ifndef Q_OS_MAC
+         ui->actionAddToPATH->setVisible(false);
+@@ -328,16 +325,6 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
+         connect(view, &InstanceView::groupStateChanged, APPLICATION->instances(), &InstanceList::on_GroupStateChanged);
+         ui->horizontalLayout->addWidget(view);
+     }
+-    // The cat background
+-    {
+-        // set the cat action priority here so you can still see the action in qt designer
+-        ui->actionCAT->setPriority(QAction::LowPriority);
+-        bool cat_enable = APPLICATION->settings()->get("TheCat").toBool();
+-        ui->actionCAT->setChecked(cat_enable);
+-        connect(ui->actionCAT, &QAction::toggled, this, &MainWindow::onCatToggled);
+-        connect(APPLICATION, &Application::currentCatChanged, this, &MainWindow::onCatChanged);
+-        setCatBackground(cat_enable);
+-    }
+ 
+     // Togglable status bar
+     {
+@@ -405,20 +392,6 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
+         updateNewsLabel();
+     }
+ 
+-    if (APPLICATION->updaterEnabled()) {
+-        bool updatesAllowed = APPLICATION->updatesAreAllowed();
+-        updatesAllowedChanged(updatesAllowed);
+-
+-        connect(ui->actionCheckUpdate, &QAction::triggered, this, &MainWindow::checkForUpdates);
+-
+-        // set up the updater object.
+-        auto updater = APPLICATION->updater();
+-
+-        if (updater) {
+-            connect(updater, &ExternalUpdater::canCheckForUpdatesChanged, this, &MainWindow::updatesAllowedChanged);
+-        }
+-    }
+-
+     connect(ui->actionUndoTrashInstance, &QAction::triggered, this, &MainWindow::undoTrashInstance);
+ 
+     setSelectedInstanceById(APPLICATION->settings()->get("SelectedInstance").toString());
+@@ -709,14 +682,6 @@ void MainWindow::repopulateAccountsMenu()
+     accountsButtonMenu->addActions(ui->accountsMenu->actions());
+ }
+ 
+-void MainWindow::updatesAllowedChanged(bool allowed)
+-{
+-    if (!APPLICATION->updaterEnabled()) {
+-        return;
+-    }
+-    ui->actionCheckUpdate->setEnabled(allowed);
+-}
+-
+ /*
+  * Assumes the sender is a QAction
+  */
+@@ -831,18 +796,6 @@ QString intListToString(const QList<int>& list)
+     return slist.join(',');
+ }
+ 
+-void MainWindow::onCatToggled(bool state)
+-{
+-    setCatBackground(state);
+-    APPLICATION->settings()->set("TheCat", state);
+-}
+-
+-void MainWindow::setCatBackground(bool enabled)
+-{
+-    view->setPaintCat(enabled);
+-    view->viewport()->repaint();
+-}
+-
+ void MainWindow::runModalTask(Task* task)
+ {
+     connect(task, &Task::failed,
+@@ -1314,11 +1267,6 @@ void MainWindow::on_actionViewWidgetThemeFolder_triggered()
+     DesktopServices::openPath(APPLICATION->themeManager()->getApplicationThemesFolder().path(), true);
+ }
+ 
+-void MainWindow::on_actionViewCatPackFolder_triggered()
+-{
+-    DesktopServices::openPath(APPLICATION->themeManager()->getCatPacksFolder().path(), true);
+-}
+-
+ void MainWindow::on_actionViewIconsFolder_triggered()
+ {
+     DesktopServices::openPath(APPLICATION->icons()->getDirectory(), true);
+@@ -1334,15 +1282,6 @@ void MainWindow::refreshInstances()
+     APPLICATION->instances()->loadList();
+ }
+ 
+-void MainWindow::checkForUpdates()
+-{
+-    if (APPLICATION->updaterEnabled()) {
+-        APPLICATION->triggerUpdateCheck();
+-    } else {
+-        qWarning() << "Updater not set up. Cannot check for updates.";
+-    }
+-}
+-
+ void MainWindow::on_actionSettings_triggered()
+ {
+     APPLICATION->ShowGlobalSettings(this, "global-settings");
+@@ -1446,11 +1385,6 @@ void MainWindow::newsButtonClicked()
+     news_dialog.exec();
+ }
+ 
+-void MainWindow::onCatChanged(int)
+-{
+-    setCatBackground(APPLICATION->settings()->get("TheCat").toBool());
+-}
+-
+ void MainWindow::on_actionAbout_triggered()
+ {
+     AboutDialog dialog(this);
+diff --git a/launcher/ui/MainWindow.h b/launcher/ui/MainWindow.h
+index 3bd60944c..fcfd7f264 100644
+--- a/launcher/ui/MainWindow.h
++++ b/launcher/ui/MainWindow.h
+@@ -78,7 +78,6 @@ class MainWindow : public QMainWindow {
+ 
+     void checkInstancePathForProblems();
+ 
+-    void updatesAllowedChanged(bool allowed);
+ 
+     void processURLs(QList<QUrl> urls);
+    signals:
+@@ -88,9 +87,7 @@ class MainWindow : public QMainWindow {
+     QMenu* createPopupMenu() override;
+ 
+    private slots:
+-    void onCatToggled(bool);
+ 
+-    void onCatChanged(int);
+ 
+     void on_actionAbout_triggered();
+ 
+@@ -115,7 +112,6 @@ class MainWindow : public QMainWindow {
+ 
+     void on_actionViewIconThemeFolder_triggered();
+     void on_actionViewWidgetThemeFolder_triggered();
+-    void on_actionViewCatPackFolder_triggered();
+     void on_actionViewIconsFolder_triggered();
+     void on_actionViewJavaFolder_triggered();
+ 
+@@ -125,7 +121,6 @@ class MainWindow : public QMainWindow {
+ 
+     void refreshInstances();
+ 
+-    void checkForUpdates();
+ 
+     void on_actionSettings_triggered();
+ 
+@@ -220,7 +215,6 @@ class MainWindow : public QMainWindow {
+ 
+     void addInstance(const QString& url = QString(), const QMap<QString, QString>& extra_info = {});
+     void activateInstance(BaseInstance* instance);
+-    void setCatBackground(bool enabled);
+     void updateInstanceToolIcon(QString new_icon);
+     void setSelectedInstanceById(const QString& id);
+     void updateStatusCenter();
+diff --git a/launcher/ui/MainWindow.ui b/launcher/ui/MainWindow.ui
+index afb9127f3..e33cd413b 100644
+--- a/launcher/ui/MainWindow.ui
++++ b/launcher/ui/MainWindow.ui
+@@ -61,9 +61,7 @@
+    <addaction name="actionFoldersButton"/>
+    <addaction name="actionSettings"/>
+    <addaction name="actionHelpButton"/>
+-   <addaction name="actionCheckUpdate"/>
+    <addaction name="separator"/>
+-   <addaction name="actionCAT"/>
+    <addaction name="actionAccountsButton"/>
+   </widget>
+   <widget class="QToolBar" name="newsToolBar">
+@@ -182,7 +180,6 @@
+     </property>
+     <addaction name="actionChangeTheme"/>
+     <addaction name="separator"/>
+-    <addaction name="actionCAT"/>
+     <addaction name="actionToggleStatusBar"/>
+     <addaction name="actionLockToolbars"/>
+     <addaction name="separator"/>
+@@ -203,7 +200,6 @@
+     <addaction name="separator"/>
+     <addaction name="actionViewIconThemeFolder"/>
+     <addaction name="actionViewWidgetThemeFolder"/>
+-    <addaction name="actionViewCatPackFolder"/>
+     <addaction name="actionViewIconsFolder"/>
+     <addaction name="separator"/>
+    </widget>
+@@ -228,7 +224,6 @@
+     <addaction name="actionREDDIT"/>
+     <addaction name="separator"/>
+     <addaction name="actionMoreNews"/>
+-    <addaction name="actionCheckUpdate"/>
+     <addaction name="actionOpenWiki"/>
+     <addaction name="actionAbout"/>
+    </widget>
+@@ -250,20 +245,6 @@
+     <string>Open the development blog to read more news about %1.</string>
+    </property>
+   </action>
+-  <action name="actionCAT">
+-   <property name="checkable">
+-    <bool>true</bool>
+-   </property>
+-   <property name="icon">
+-    <iconset theme="cat"/>
+-   </property>
+-   <property name="text">
+-    <string>&amp;Meow</string>
+-   </property>
+-   <property name="toolTip">
+-    <string>It's a fluffy kitty :3</string>
+-   </property>
+-  </action>
+   <action name="actionToggleStatusBar">
+    <property name="checkable">
+     <bool>true</bool>
+@@ -299,20 +280,6 @@
+     <string>Add a new instance.</string>
+    </property>
+   </action>
+-  <action name="actionCheckUpdate">
+-   <property name="icon">
+-    <iconset theme="checkupdate"/>
+-   </property>
+-   <property name="text">
+-    <string>&amp;Update...</string>
+-   </property>
+-   <property name="toolTip">
+-    <string>Check for new updates for %1.</string>
+-   </property>
+-   <property name="menuRole">
+-    <enum>QAction::MenuRole::ApplicationSpecificRole</enum>
+-   </property>
+-  </action>
+   <action name="actionSettings">
+    <property name="icon">
+     <iconset theme="settings"/>
+@@ -731,17 +698,6 @@
+     <string>Open the icon theme folder in a file browser.</string>
+    </property>
+   </action>
+-  <action name="actionViewCatPackFolder">
+-   <property name="icon">
+-    <iconset theme="viewfolder"/>
+-   </property>
+-   <property name="text">
+-    <string>Cat Packs</string>
+-   </property>
+-   <property name="toolTip">
+-    <string>Open the cat packs folder in a file browser.</string>
+-   </property>
+-  </action>
+   <action name="actionViewJavaFolder">
+    <property name="icon">
+     <iconset theme="viewfolder"/>
+diff --git a/launcher/ui/dialogs/CustomLoginDialog.cpp b/launcher/ui/dialogs/CustomLoginDialog.cpp
+index e233ebdeb..11c088764 100644
+--- a/launcher/ui/dialogs/CustomLoginDialog.cpp
++++ b/launcher/ui/dialogs/CustomLoginDialog.cpp
+@@ -13,6 +13,7 @@
+  * limitations under the License.
+  */
+ 
++#include "ui/GuiUtil.h"
+ #include "CustomLoginDialog.h"
+ #include "ui_CustomLoginDialog.h"
+ 
+@@ -179,8 +180,7 @@ void CustomLoginDialog::onTaskStatus(const QString& status)
+ 
+ void CustomLoginDialog::onTaskProgress(qint64 current, qint64 total)
+ {
+-    ui->progressBar->setMaximum(total);
+-    ui->progressBar->setValue(current);
++    GuiUtil::setProgress(*ui->progressBar, current, total);
+ }
+ 
+ void CustomLoginDialog::onAuthUrlTextBoxChanged()
+diff --git a/launcher/ui/dialogs/ProgressDialog.cpp b/launcher/ui/dialogs/ProgressDialog.cpp
+index 0a453bda5..08e4a16a3 100644
+--- a/launcher/ui/dialogs/ProgressDialog.cpp
++++ b/launcher/ui/dialogs/ProgressDialog.cpp
+@@ -39,26 +39,13 @@
+ 
+ #include <QDebug>
+ #include <QKeyEvent>
+-#include <limits>
++#include <algorithm>
+ 
+ #include "tasks/Task.h"
+ 
++#include "ui/GuiUtil.h"
+ #include "ui/widgets/SubTaskProgressBar.h"
+ 
+-// map a value in a numeric range of an arbitrary type to between 0 and INT_MAX
+-// for getting the best precision out of the qt progress bar
+-template <typename T, std::enable_if_t<std::is_arithmetic_v<T>, bool> = true>
+-std::tuple<int, int> map_int_zero_max(T current, T range_max, T range_min)
+-{
+-    int int_max = std::numeric_limits<int>::max();
+-
+-    auto type_range = range_max - range_min;
+-    double percentage = static_cast<double>(current - range_min) / static_cast<double>(type_range);
+-    int mapped_current = percentage * int_max;
+-
+-    return { mapped_current, int_max };
+-}
+-
+ ProgressDialog::ProgressDialog(QWidget* parent) : QDialog(parent), ui(new Ui::ProgressDialog)
+ {
+     ui->setupUi(this);
+@@ -242,14 +229,7 @@ void ProgressDialog::changeStepProgress(TaskStepProgress const& task_progress)
+         addTaskProgress(task_progress);
+     auto task_bar = taskProgress.value(task_progress.uid);
+ 
+-    auto const [mapped_current, mapped_total] = map_int_zero_max<qint64>(task_progress.current, task_progress.total, 0);
+-    if (task_progress.total <= 0) {
+-        task_bar->setRange(0, 0);
+-    } else {
+-        task_bar->setRange(0, mapped_total);
+-    }
+-
+-    task_bar->setValue(mapped_current);
++    task_bar->setProgress(task_progress.current, task_progress.total);
+     task_bar->setStatus(task_progress.status);
+     task_bar->setDetails(task_progress.details);
+     task_bar->setVisible(!task_progress.isDone());
+@@ -257,8 +237,7 @@ void ProgressDialog::changeStepProgress(TaskStepProgress const& task_progress)
+ 
+ void ProgressDialog::changeProgress(qint64 current, qint64 total)
+ {
+-    ui->globalProgressBar->setMaximum(total);
+-    ui->globalProgressBar->setValue(current);
++    GuiUtil::setProgress(*ui->globalProgressBar, current, total);
+ }
+ 
+ void ProgressDialog::keyPressEvent(QKeyEvent* e)
+diff --git a/launcher/ui/instanceview/InstanceProxyModel.cpp b/launcher/ui/instanceview/InstanceProxyModel.cpp
+index ab6bef696..7d145351c 100644
+--- a/launcher/ui/instanceview/InstanceProxyModel.cpp
++++ b/launcher/ui/instanceview/InstanceProxyModel.cpp
+@@ -27,7 +27,7 @@ InstanceProxyModel::InstanceProxyModel(QObject* parent) : QSortFilterProxyModel(
+     m_naturalSort.setNumericMode(true);
+     m_naturalSort.setCaseSensitivity(Qt::CaseSensitivity::CaseInsensitive);
+     // FIXME: use loaded translation as source of locale instead, hook this up to translation changes
+-    m_naturalSort.setLocale(QLocale::system());
++    m_naturalSort.setLocale(QLocale());
+ }
+ 
+ QVariant InstanceProxyModel::data(const QModelIndex& index, int role) const
+diff --git a/launcher/ui/instanceview/InstanceView.cpp b/launcher/ui/instanceview/InstanceView.cpp
+index 615459294..03c807614 100644
+--- a/launcher/ui/instanceview/InstanceView.cpp
++++ b/launcher/ui/instanceview/InstanceView.cpp
+@@ -36,7 +36,6 @@
+  */
+ 
+ #include "InstanceView.h"
+-#include "ui/themes/ThemeManager.h"
+ 
+ #include <QAccessible>
+ #include <QApplication>
+@@ -47,18 +46,13 @@
+ #include <QListView>
+ #include <QMimeData>
+ #include <QMouseEvent>
+-#include <QMovie>
+ #include <QPainter>
+ #include <QPersistentModelIndex>
+ #include <QPixmap>
+-#include <QRandomGenerator>
+ #include <QScrollBar>
+-#include <QThreadPool>
+-#include <QTimer>
+ #include <QtMath>
+ 
+ #include "VisualGroup.h"
+-#include "ui/themes/CatPainter.h"
+ #include "ui/themes/ThemeManager.h"
+ 
+ #include <Application.h>
+@@ -81,9 +75,6 @@ InstanceView::InstanceView(QWidget* parent) : QAbstractItemView(parent)
+     setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+     setAcceptDrops(true);
+     setAutoScroll(true);
+-    connect(APPLICATION, &Application::currentSnowChanged, this, &InstanceView::onCurrentSnowChanged);
+-    setPaintSnow(APPLICATION->settings()->get("Snow").toBool());
+-    setPaintCat(APPLICATION->settings()->get("TheCat").toBool());
+     connect(verticalScrollBar(), &QScrollBar::valueChanged, viewport(), QOverload<>::of(&QWidget::update));
+     connect(horizontalScrollBar(), &QScrollBar::valueChanged, viewport(), QOverload<>::of(&QWidget::update));
+ }
+@@ -92,9 +83,6 @@ InstanceView::~InstanceView()
+ {
+     qDeleteAll(m_groups);
+     m_groups.clear();
+-    if (m_cat) {
+-        m_cat->deleteLater();
+-    }
+ }
+ 
+ void InstanceView::setModel(QAbstractItemModel* model)
+@@ -451,127 +439,12 @@ void InstanceView::mouseDoubleClickEvent(QMouseEvent* event)
+     }
+ }
+ 
+-/**
+- * @brief Updates the positions of snowflakes in the view.
+- *
+- * This function updates the position, transparency, and oscillation phase of each snowflake,
+- * simulating wind effects and ensuring snowflakes wrap around the viewport when they reach the bottom.
+- */
+-void InstanceView::updateSnowflakesPosition()
+-{
+-    static double wind = 0.0;          // Wind effect on snowflakes' horizontal movement
+-    static int windChangeCounter = 0;  // Counter to change wind direction periodically
+-
+-    const std::size_t targetSnowflakeCount = this->viewport()->width() * this->viewport()->height() / 10000;
+-
+-    // Add or remove snowflakes to maintain the target count
+-    if (m_snowflakes.size() < targetSnowflakeCount && QRandomGenerator::global()->generate() % 2) {
+-        m_snowflakes.push_back(createSnowflake());
+-    } else if (m_snowflakes.size() > targetSnowflakeCount) {
+-        m_snowflakes.pop_back();
+-    }
+-
+-    // Update each snowflake's position and oscillation phase
+-    for (Snowflake& snowflake : m_snowflakes) {
+-        // Calculate oscillation offset for horizontal movement
+-        double oscillationOffset = snowflake.oscillationAmplitude * qSin(snowflake.oscillationPhase * M_PI / 180.0);
+-        // Update snowflake position with movement, oscillation, and wind
+-        snowflake.position.rx() += snowflake.movementX + oscillationOffset + wind;
+-
+-        snowflake.position.ry() += snowflake.movementY;
+-
+-        // Update oscillation phase
+-        snowflake.oscillationPhase += 2;
+-        if (snowflake.oscillationPhase > 360) {
+-            snowflake.oscillationPhase -= 360;
+-        }
+-        // Reset snowflake position if it reaches the bottom of the viewport
+-        if (snowflake.position.y() > this->viewport()->height()) {
+-            snowflake.position.setY(0);
+-            snowflake.position.setX(QRandomGenerator::global()->bounded(this->viewport()->width()));
+-            snowflake.movementX = QRandomGenerator::global()->bounded(-5, 5) / 10.0;
+-            snowflake.movementY = QRandomGenerator::global()->bounded(40, 60) / 10.0;
+-        }
+-        // Wrap snowflake horizontally if it goes out of bounds
+-        if (snowflake.position.x() < 0 || snowflake.position.x() > this->viewport()->width()) {
+-            snowflake.position.rx() = QRandomGenerator::global()->bounded(1, this->viewport()->width());
+-        }
+-    }
+-
+-    // Change wind direction every 100 iterations
+-    windChangeCounter++;
+-    if (windChangeCounter % 100 == 0) {
+-        wind = QRandomGenerator::global()->bounded(-10, 10) / 100.0;
+-    }
+-
+-    // Request a repaint of the viewport
+-    this->viewport()->update();
+-}
+-
+-/**
+- * @brief Sets whether snow should be painted in the view.
+- *
+- * @param visible Whether snow should be painted in the view.
+- */
+-void InstanceView::setPaintSnow(bool visible)
+-{
+-    m_snowVisible = visible;
+-
+-    disconnect(m_snowTimer, &QTimer::timeout, this, nullptr);
+-    delete m_snowTimer;
+-    m_snowTimer = nullptr;
+-
+-    if (visible) {
+-        // Create a timer to update the snow positions every 16 milliseconds
+-        m_snowTimer = new QTimer(this);
+-        m_snowTimer->start(33);
+-        connect(m_snowTimer, &QTimer::timeout, this,
+-                [this] { QThreadPool::globalInstance()->start([this] { this->updateSnowflakesPosition(); }); });
+-
+-    } else {
+-        // Clear the snowflakes vector
+-        m_snowflakes.clear();
+-        this->viewport()->update();
+-    }
+-}
+-
+-void InstanceView::onCurrentSnowChanged(bool visible)
+-{
+-    setPaintSnow(visible);
+-}
+-
+-/**
+- * @brief Sets whether a cat should be painted in the view.
+- *
+- * @param visible Whether a cat should be painted in the view.
+- */
+-void InstanceView::setPaintCat(bool visible)
+-{
+-    if (m_cat) {
+-        disconnect(m_cat, &CatPainter::updateFrame, this, nullptr);
+-        delete m_cat;
+-        m_cat = nullptr;
+-    }
+-    if (visible) {
+-        m_cat = new CatPainter(APPLICATION->themeManager()->getCatPack(), this);
+-        connect(m_cat, &CatPainter::updateFrame, this, [this] { viewport()->update(); });
+-    }
+-}
+-
+ void InstanceView::paintEvent([[maybe_unused]] QPaintEvent* event)
+ {
+     executeDelayedItemsLayout();
+ 
+     QPainter painter(this->viewport());
+ 
+-    if (m_cat) {
+-        m_cat->paint(&painter, this->viewport()->rect());
+-    }
+-
+-    if (m_snowVisible) {
+-        drawSnow(painter);
+-    }
+-
+     QStyleOptionViewItem option;
+     initViewItemOption(&option);
+     option.widget = this;
+@@ -863,51 +736,6 @@ QList<std::pair<QRect, QModelIndex>> InstanceView::draggablePaintPairs(const QMo
+     return ret;
+ }
+ 
+-InstanceView::Snowflake InstanceView::createSnowflake() const
+-{
+-    Snowflake snowflake;
+-
+-    // Random radius between 5 and 8
+-    int radius = QRandomGenerator::global()->bounded(2, 4);
+-    // Random transparency between 40% and 70%
+-    double transparency = QRandomGenerator::global()->bounded(50, 70) / 100.0;
+-
+-    // Random position on the viewport
+-    QPointF position(QRandomGenerator::global()->bounded(this->viewport()->width()), 0);
+-
+-    // Random movement speed in the x-axis
+-    double movementX = QRandomGenerator::global()->bounded(-5, 5) / 10.0;
+-    // Random movement speed in the y-axis
+-    double movementY = QRandomGenerator::global()->bounded(40, 60) / 10.0;
+-
+-    snowflake.radius = radius;
+-    snowflake.transparency = transparency;
+-    snowflake.position = position;
+-    snowflake.movementX = movementX;
+-    snowflake.movementY = movementY;
+-
+-    // Random oscillation phase between 0 and 360
+-    snowflake.oscillationPhase = QRandomGenerator::global()->bounded(0, 360);
+-    // Random oscillation amplitude between 1 and 5
+-    snowflake.oscillationAmplitude = QRandomGenerator::global()->bounded(1, 5) / 10.0;
+-
+-    return snowflake;
+-}
+-
+-void InstanceView::drawSnow(QPainter& painter)
+-{
+-    painter.setRenderHint(QPainter::Antialiasing);
+-    painter.setBrush(Qt::white);
+-
+-    for (const Snowflake& snowflake : m_snowflakes) {
+-        painter.setOpacity(snowflake.transparency);
+-        painter.drawEllipse(snowflake.position, snowflake.radius, snowflake.radius);
+-    }
+-
+-    // Reset opacity
+-    painter.setOpacity(1.0);
+-}
+-
+ bool InstanceView::isDragEventAccepted([[maybe_unused]] QDropEvent* event)
+ {
+     return true;
+diff --git a/launcher/ui/instanceview/InstanceView.h b/launcher/ui/instanceview/InstanceView.h
+index ed212caf7..812e06966 100644
+--- a/launcher/ui/instanceview/InstanceView.h
++++ b/launcher/ui/instanceview/InstanceView.h
+@@ -43,7 +43,6 @@
+ #include <QScrollBar>
+ #include <functional>
+ #include "VisualGroup.h"
+-#include "ui/themes/CatPainter.h"
+ 
+ struct InstanceViewRoles {
+     enum { GroupRole = Qt::UserRole, ProgressValueRole, ProgressMaximumRole };
+@@ -80,12 +79,9 @@ class InstanceView : public QAbstractItemView {
+     virtual QRegion visualRegionForSelection(const QItemSelection& selection) const override;
+ 
+     int spacing() const { return m_spacing; };
+-    void setPaintCat(bool visible);
+ 
+    public slots:
+     virtual void updateGeometries() override;
+-    void setPaintSnow(bool visible);
+-    void onCurrentSnowChanged(bool visible);
+ 
+    protected slots:
+     virtual void dataChanged(const QModelIndex& topLeft, const QModelIndex& bottomRight, const QList<int>& roles) override;
+@@ -118,21 +114,6 @@ class InstanceView : public QAbstractItemView {
+     void updateScrollbar();
+ 
+    private:
+-    struct Snowflake {
+-        Snowflake() : movementX(0), movementY(0), oscillationAmplitude(0), oscillationPhase(0), radius(0), transparency(0), position(0, 0)
+-        {}
+-
+-        double movementX;
+-        double movementY;
+-
+-        double oscillationAmplitude;
+-        double oscillationPhase;
+-
+-        int radius;
+-        double transparency;
+-        QPointF position;
+-    };
+-
+     friend struct VisualGroup;
+     QList<VisualGroup*> m_groups;
+ 
+@@ -148,10 +129,6 @@ class InstanceView : public QAbstractItemView {
+     int m_currentItemsPerRow = -1;
+     int m_currentCursorColumn = -1;
+     mutable QCache<int, QRect> m_geometryCache;
+-    CatPainter* m_cat = nullptr;
+-    bool m_snowVisible = false;
+-    std::vector<Snowflake> m_snowflakes;
+-    QTimer* m_snowTimer = nullptr;
+ 
+     // point where the currently active mouse action started in geometry coordinates
+     QPoint m_pressedPosition;
+@@ -175,10 +152,7 @@ class InstanceView : public QAbstractItemView {
+     QPixmap renderToPixmap(const QModelIndexList& indices, QRect* r) const;
+     QList<std::pair<QRect, QModelIndex>> draggablePaintPairs(const QModelIndexList& indices, QRect* r) const;
+ 
+-    void updateSnowflakesPosition();
+-    Snowflake createSnowflake() const;
+ 
+-    void drawSnow(QPainter& painter);
+ 
+     bool isDragEventAccepted(QDropEvent* event);
+ 
+diff --git a/launcher/ui/pages/global/AppearancePage.h b/launcher/ui/pages/global/AppearancePage.h
+index c76e648fb..c3a350d75 100644
+--- a/launcher/ui/pages/global/AppearancePage.h
++++ b/launcher/ui/pages/global/AppearancePage.h
+@@ -38,7 +38,6 @@
+ #include <QDialog>
+ #include <QLayout>
+ #include "java/JavaChecker.h"
+-#include "translations/TranslationsModel.h"
+ #include "ui/pages/BasePage.h"
+ #include "ui/widgets/AppearanceWidget.h"
+ 
+diff --git a/launcher/ui/pages/global/LauncherPage.cpp b/launcher/ui/pages/global/LauncherPage.cpp
+index c78d99f62..f56d408ec 100644
+--- a/launcher/ui/pages/global/LauncherPage.cpp
++++ b/launcher/ui/pages/global/LauncherPage.cpp
+@@ -53,7 +53,6 @@
+ #include "settings/SettingsObject.h"
+ #include "ui/themes/ITheme.h"
+ #include "ui/themes/ThemeManager.h"
+-#include "updater/ExternalUpdater.h"
+ 
+ #include <QApplication>
+ #include <QProcess>
+@@ -75,7 +74,6 @@ LauncherPage::LauncherPage(QWidget* parent) : QWidget(parent), ui(new Ui::Launch
+ 
+     loadSettings();
+ 
+-    ui->updateSettingsBox->setHidden(!APPLICATION->updater());
+ }
+ 
+ LauncherPage::~LauncherPage()
+@@ -195,11 +193,6 @@ void LauncherPage::applySettings()
+     auto s = APPLICATION->settings();
+ 
+     // Updates
+-    if (APPLICATION->updater()) {
+-        APPLICATION->updater()->setAutomaticallyChecksForUpdates(ui->autoUpdateCheckBox->isChecked());
+-        APPLICATION->updater()->setUpdateCheckInterval(ui->updateIntervalSpinBox->value() * 3600);
+-    }
+-
+     s->set("MenuBarInsteadOfToolBar", ui->preferMenuBarCheckBox->isChecked());
+ 
+     s->set("NumberOfConcurrentTasks", ui->numberOfConcurrentTasksSpinBox->value());
+@@ -256,11 +249,6 @@ void LauncherPage::loadSettings()
+ {
+     auto s = APPLICATION->settings();
+     // Updates
+-    if (APPLICATION->updater()) {
+-        ui->autoUpdateCheckBox->setChecked(APPLICATION->updater()->getAutomaticallyChecksForUpdates());
+-        ui->updateIntervalSpinBox->setValue(APPLICATION->updater()->getUpdateCheckInterval() / 3600);
+-    }
+-
+     ui->preferMenuBarCheckBox->setChecked(s->get("MenuBarInsteadOfToolBar").toBool());
+ 
+     ui->numberOfConcurrentTasksSpinBox->setValue(s->get("NumberOfConcurrentTasks").toInt());
+diff --git a/launcher/ui/pages/global/LauncherPage.h b/launcher/ui/pages/global/LauncherPage.h
+index 263bf08bb..dfcb5ed9b 100644
+--- a/launcher/ui/pages/global/LauncherPage.h
++++ b/launcher/ui/pages/global/LauncherPage.h
+@@ -38,7 +38,6 @@
+ #include <QDialog>
+ #include <memory>
+ 
+-#include <translations/TranslationsModel.h>
+ #include "java/JavaChecker.h"
+ #include "ui/pages/BasePage.h"
+ 
+diff --git a/launcher/ui/pages/global/LauncherPage.ui b/launcher/ui/pages/global/LauncherPage.ui
+index 50e069a74..cd358b2fc 100644
+--- a/launcher/ui/pages/global/LauncherPage.ui
++++ b/launcher/ui/pages/global/LauncherPage.ui
+@@ -181,74 +181,6 @@
+          </layout>
+         </widget>
+        </item>
+-       <item>
+-        <widget class="QGroupBox" name="updateSettingsBox">
+-         <property name="title">
+-          <string>Updater</string>
+-         </property>
+-         <layout class="QGridLayout" name="gridLayout_2">
+-          <item row="1" column="0">
+-           <layout class="QHBoxLayout" name="horizontalLayout_2">
+-            <item>
+-             <widget class="QLabel" name="updateIntervalLabel">
+-              <property name="text">
+-               <string>How Often?</string>
+-              </property>
+-             </widget>
+-            </item>
+-            <item>
+-             <widget class="QSpinBox" name="updateIntervalSpinBox">
+-              <property name="sizePolicy">
+-               <sizepolicy hsizetype="Maximum" vsizetype="Fixed">
+-                <horstretch>0</horstretch>
+-                <verstretch>0</verstretch>
+-               </sizepolicy>
+-              </property>
+-              <property name="toolTip">
+-               <string>Set to 0 to only check on launch</string>
+-              </property>
+-              <property name="specialValueText">
+-               <string>On Launch</string>
+-              </property>
+-              <property name="suffix">
+-                  <string> hours</string>
+-              </property>
+-              <property name="prefix">
+-                  <string>Every </string>
+-              </property>
+-              <property name="minimum">
+-               <number>0</number>
+-              </property>
+-              <property name="maximum">
+-               <number>168</number>
+-              </property>
+-             </widget>
+-            </item>
+-            <item>
+-             <spacer name="horizontalSpacer">
+-              <property name="orientation">
+-               <enum>Qt::Orientation::Horizontal</enum>
+-              </property>
+-              <property name="sizeHint" stdset="0">
+-               <size>
+-                <width>0</width>
+-                <height>0</height>
+-               </size>
+-              </property>
+-             </spacer>
+-            </item>
+-           </layout>
+-          </item>
+-             <item row="0" column="0" colspan="2">
+-                 <widget class="QCheckBox" name="autoUpdateCheckBox">
+-                     <property name="text">
+-                         <string>Check for updates automatically</string>
+-                     </property>
+-                 </widget>
+-             </item>
+-         </layout>
+-        </widget>
+-       </item>
+        <item>
+         <widget class="QGroupBox" name="foldersBox">
+          <property name="title">
+@@ -686,8 +618,6 @@
+   <tabstop>alwaysRenameDirBtn</tabstop>
+   <tabstop>neverRenameDirBtn</tabstop>
+   <tabstop>preferMenuBarCheckBox</tabstop>
+-  <tabstop>autoUpdateCheckBox</tabstop>
+-  <tabstop>updateIntervalSpinBox</tabstop>
+   <tabstop>instDirTextBox</tabstop>
+   <tabstop>instDirBrowseBtn</tabstop>
+   <tabstop>modsDirTextBox</tabstop>
+diff --git a/launcher/ui/setupwizard/SetupWizard.cpp b/launcher/ui/setupwizard/SetupWizard.cpp
+index f2e51ee41..c85d32257 100644
+--- a/launcher/ui/setupwizard/SetupWizard.cpp
++++ b/launcher/ui/setupwizard/SetupWizard.cpp
+@@ -1,11 +1,9 @@
+ #include "SetupWizard.h"
+ 
+ #include "JavaWizardPage.h"
+-#include "LanguageWizardPage.h"
+ 
+ #include <Application.h>
+ #include <FileSystem.h>
+-#include "translations/TranslationsModel.h"
+ 
+ #include <BuildConfig.h>
+ #include <QAbstractButton>
+diff --git a/launcher/ui/themes/HintOverrideProxyStyle.cpp b/launcher/ui/themes/HintOverrideProxyStyle.cpp
+index 6d95cc7dd..8aa1e0e7f 100644
+--- a/launcher/ui/themes/HintOverrideProxyStyle.cpp
++++ b/launcher/ui/themes/HintOverrideProxyStyle.cpp
+@@ -28,6 +28,9 @@ int HintOverrideProxyStyle::styleHint(QStyle::StyleHint hint,
+                                       const QWidget* widget,
+                                       QStyleHintReturn* returnData) const
+ {
++    if (hint == QStyle::SH_Widget_Animate || hint == QStyle::SH_Widget_Animation_Duration)
++        return 0;
++
+     if (hint == QStyle::SH_ItemView_ActivateItemOnSingleClick)
+         return 0;
+ 
+diff --git a/launcher/ui/themes/ThemeManager.cpp b/launcher/ui/themes/ThemeManager.cpp
+index 6b55651a2..1e451abd8 100644
+--- a/launcher/ui/themes/ThemeManager.cpp
++++ b/launcher/ui/themes/ThemeManager.cpp
+@@ -27,7 +27,6 @@
+ #include <QStyleFactory>
+ #include "Exception.h"
+ #include "ui/themes/BrightTheme.h"
+-#include "ui/themes/CatPack.h"
+ #include "ui/themes/CustomTheme.h"
+ #include "ui/themes/DarkTheme.h"
+ #include "ui/themes/FreesmLightTheme.h"
+@@ -49,7 +48,6 @@ ThemeManager::ThemeManager()
+     m_defaultPalette = QApplication::palette();
+ 
+     initializeThemes();
+-    initializeCatPacks();
+ }
+ 
+ ThemeManager::~ThemeManager()
+@@ -198,16 +196,6 @@ QList<ITheme*> ThemeManager::getValidApplicationThemes()
+     return ret;
+ }
+ 
+-QList<CatPack*> ThemeManager::getValidCatPacks()
+-{
+-    QList<CatPack*> ret;
+-    ret.reserve(m_catPacks.size());
+-    for (auto&& [id, theme] : m_catPacks) {
+-        ret.append(theme.get());
+-    }
+-    return ret;
+-}
+-
+ bool ThemeManager::isValidIconTheme(const QString& id)
+ {
+     return !id.isEmpty() && m_icons.find(id) != m_icons.end();
+@@ -228,11 +216,6 @@ QDir ThemeManager::getApplicationThemesFolder()
+     return m_applicationThemeFolder;
+ }
+ 
+-QDir ThemeManager::getCatPacksFolder()
+-{
+-    return m_catPacksFolder;
+-}
+-
+ void ThemeManager::setIconTheme(const QString& name)
+ {
+     if (m_icons.find(name) == m_icons.end()) {
+@@ -269,99 +252,10 @@ void ThemeManager::applyCurrentlySelectedTheme(bool initial)
+     setApplicationTheme(applicationTheme, initial);
+ }
+ 
+-QString ThemeManager::getCatPack(QString catName)
+-{
+-    auto catIter = m_catPacks.find(!catName.isEmpty() ? catName : APPLICATION->settings()->get("BackgroundCat").toString());
+-    if (catIter != m_catPacks.end()) {
+-        auto& catPack = catIter->second;
+-        return catPack->path();
+-    } else {
+-        themeWarningLog() << "Tried to get invalid catPack:" << catName;
+-    }
+-
+-    return m_catPacks.begin()->second->path();
+-}
+-
+-QString ThemeManager::addCatPack(std::unique_ptr<CatPack> catPack)
+-{
+-    QString id = catPack->id();
+-    if (m_catPacks.find(id) == m_catPacks.end())
+-        m_catPacks.emplace(id, std::move(catPack));
+-    else
+-        themeWarningLog() << "CatPack(" << id << ") not added to prevent id duplication";
+-    return id;
+-}
+-
+-void ThemeManager::initializeCatPacks()
+-{
+-    QList<std::pair<QString, QString>> defaultCats{ { "kitteh", QObject::tr("Background Cat (from MultiMC)") },
+-                                                    { "rory", QObject::tr("Rory ID 11 (drawn by Ashtaka)") },
+-                                                    { "rory-flat", QObject::tr("Rory ID 11 (flat edition, drawn by Ashtaka)") },
+-                                                    { "teawie", QObject::tr("Teawie (drawn by SympathyTea)") } };
+-    for (auto [id, name] : defaultCats) {
+-        addCatPack(std::unique_ptr<CatPack>(new BasicCatPack(id, name)));
+-    }
+-
+-    QList<std::pair<QString, QString>> freesmCats{ { "typescript", QObject::tr("You should have used Typescript") },
+-                                                   { "miside-screenshot", QObject::tr("MiSide Screenshot") },
+-                                                   { "maxwell-christmas-gif", QObject::tr("Maxwell Christmas Cat") },
+-                                                   { "konata-gif", QObject::tr("Low-poly Konata") },
+-                                                   { "cucumbers", QObject::tr("Cucumbers") } };
+-    for (const auto& [id, name] : freesmCats) {
+-        addCatPack(std::make_unique<FreesmCatPack>(id, name));
+-    }
+-
+-    if (!m_catPacksFolder.mkpath("."))
+-        themeWarningLog() << "Couldn't create catpacks folder";
+-
+-    QStringList supportedImageFormats;
+-    for (auto format : QImageReader::supportedImageFormats()) {
+-        supportedImageFormats.append("*." + format);
+-    }
+-
+-    // add gif support
+-    supportedImageFormats.append("*.gif");
+-
+-    auto loadFiles = [this, supportedImageFormats](QDir dir) {
+-        // Load image files directly
+-        QDirIterator ImageFileIterator(dir.absoluteFilePath(""), supportedImageFormats, QDir::Files);
+-        while (ImageFileIterator.hasNext()) {
+-            QFile customCatFile(ImageFileIterator.next());
+-            QFileInfo customCatFileInfo(customCatFile);
+-
+-            if (customCatFileInfo.suffix() == "gif") {
+-                addCatPack(std::unique_ptr<CatPack>(new GifCatPack(customCatFileInfo)));
+-            } else {
+-                addCatPack(std::unique_ptr<CatPack>(new FileCatPack(customCatFileInfo)));
+-            }
+-        }
+-    };
+-
+-    loadFiles(m_catPacksFolder);
+-
+-    QDirIterator directoryIterator(m_catPacksFolder.path(), QDir::Dirs | QDir::NoDotAndDotDot);
+-    while (directoryIterator.hasNext()) {
+-        QDir dir(directoryIterator.next());
+-        QFileInfo manifest(dir.absoluteFilePath("catpack.json"));
+-        if (manifest.isFile()) {
+-            try {
+-                // Load background manifest
+-                addCatPack(std::unique_ptr<CatPack>(new JsonCatPack(manifest)));
+-            } catch (const Exception& e) {
+-                themeWarningLog() << "Couldn't load catpack json:" << e.cause();
+-            }
+-        } else {
+-            loadFiles(dir);
+-        }
+-    }
+-}
+-
+ void ThemeManager::refresh()
+ {
+     m_themes.clear();
+     m_icons.clear();
+-    m_catPacks.clear();
+ 
+     initializeThemes();
+-    initializeCatPacks();
+ }
+diff --git a/launcher/ui/themes/ThemeManager.h b/launcher/ui/themes/ThemeManager.h
+index f4b98883b..9febcdc1c 100644
+--- a/launcher/ui/themes/ThemeManager.h
++++ b/launcher/ui/themes/ThemeManager.h
+@@ -24,7 +24,6 @@
+ #include <memory>
+ 
+ #include "IconTheme.h"
+-#include "ui/themes/CatPack.h"
+ #include "ui/themes/ITheme.h"
+ 
+ inline auto themeWarningLog() {
+@@ -42,7 +41,6 @@ class ThemeManager {
+     bool isValidApplicationTheme(const QString& id);
+     QDir getIconThemesFolder();
+     QDir getApplicationThemesFolder();
+-    QDir getCatPacksFolder();
+     void applyCurrentlySelectedTheme(bool initial = false);
+     void setIconTheme(const QString& name);
+     void setApplicationTheme(const QString& name, bool initial = false);
+@@ -50,8 +48,6 @@ class ThemeManager {
+     /// @brief Returns the background based on selected and with events (Birthday, XMas, etc.)
+     /// @param catName Optional, if you need a specific background.
+     /// @return
+-    QString getCatPack(QString catName = "");
+-    QList<CatPack*> getValidCatPacks();
+ 
+     const LogColors& getLogColors() { return m_logColors; }
+ 
+@@ -62,18 +58,14 @@ class ThemeManager {
+     std::map<QString, IconTheme> m_icons;
+     QDir m_iconThemeFolder{"iconthemes"};
+     QDir m_applicationThemeFolder{"themes"};
+-    QDir m_catPacksFolder{"catpacks"};
+-    std::map<QString, std::unique_ptr<CatPack>> m_catPacks;
+     QPalette m_defaultPalette;
+     QString m_defaultStyle;
+     LogColors m_logColors;
+ 
+     void initializeThemes();
+-    void initializeCatPacks();
+     QString addTheme(std::unique_ptr<ITheme> theme);
+     ITheme* getTheme(QString themeId);
+     QString addIconTheme(IconTheme theme);
+-    QString addCatPack(std::unique_ptr<CatPack> catPack);
+     void initializeIcons();
+     void initializeWidgets();
+ 
+diff --git a/launcher/ui/widgets/AppearanceWidget.cpp b/launcher/ui/widgets/AppearanceWidget.cpp
+index 2c50c7e9f..a86a6685a 100644
+--- a/launcher/ui/widgets/AppearanceWidget.cpp
++++ b/launcher/ui/widgets/AppearanceWidget.cpp
+@@ -38,7 +38,6 @@
+ #include "ui_AppearanceWidget.h"
+ 
+ #include <DesktopServices.h>
+-#include <QGraphicsOpacityEffect>
+ #include "BuildConfig.h"
+ #include "ui/themes/ITheme.h"
+ #include "ui/themes/ThemeManager.h"
+@@ -47,28 +46,21 @@
+ #include "settings/SettingsObject.h"
+ 
+ AppearanceWidget::AppearanceWidget(bool themesOnly, QWidget* parent)
+-    : QWidget(parent), m_ui(new Ui::AppearanceWidget), m_themesOnly(themesOnly)
++    : QWidget(parent), m_ui(new Ui::AppearanceWidget)
+ {
+     m_ui->setupUi(this);
+ 
+-    m_ui->catPreview->setGraphicsEffect(new QGraphicsOpacityEffect(this));
+-
+     m_defaultFormat = QTextCharFormat(m_ui->consolePreview->currentCharFormat());
+ 
+     if (themesOnly) {
+-        m_ui->catPackLabel->hide();
+-        m_ui->catPackComboBox->hide();
+-        m_ui->catPackFolder->hide();
+         m_ui->settingsBox->hide();
+         m_ui->consolePreview->hide();
+-        m_ui->catPreview->hide();
+         loadThemeSettings();
+     } else {
+         loadSettings();
+         loadThemeSettings();
+ 
+         updateConsolePreview();
+-        updateCatPreview();
+     }
+ 
+     connect(m_ui->fontSizeBox, &QSpinBox::valueChanged, this, &AppearanceWidget::updateConsolePreview);
+@@ -76,15 +68,11 @@ AppearanceWidget::AppearanceWidget(bool themesOnly, QWidget* parent)
+ 
+     connect(m_ui->iconsComboBox, &QComboBox::currentIndexChanged, this, &AppearanceWidget::applyIconTheme);
+     connect(m_ui->widgetStyleComboBox, &QComboBox::currentIndexChanged, this, &AppearanceWidget::applyWidgetTheme);
+-    connect(m_ui->catPackComboBox, &QComboBox::currentIndexChanged, this, &AppearanceWidget::applyCatTheme);
+-    connect(m_ui->catOpacitySlider, &QAbstractSlider::valueChanged, this, &AppearanceWidget::updateCatPreview);
+ 
+     connect(m_ui->iconsFolder, &QPushButton::clicked, this,
+             [] { DesktopServices::openPath(APPLICATION->themeManager()->getIconThemesFolder().path()); });
+     connect(m_ui->widgetStyleFolder, &QPushButton::clicked, this,
+             [] { DesktopServices::openPath(APPLICATION->themeManager()->getApplicationThemesFolder().path()); });
+-    connect(m_ui->catPackFolder, &QPushButton::clicked, this,
+-            [] { DesktopServices::openPath(APPLICATION->themeManager()->getCatPacksFolder().path()); });
+     connect(m_ui->reloadThemesButton, &QPushButton::pressed, this, &AppearanceWidget::loadThemeSettings);
+ }
+ 
+@@ -99,10 +87,6 @@ void AppearanceWidget::applySettings()
+     QString consoleFontFamily = m_ui->consoleFont->currentFont().family();
+     settings->set("ConsoleFont", consoleFontFamily);
+     settings->set("ConsoleFontSize", m_ui->fontSizeBox->value());
+-    settings->set("CatOpacity", m_ui->catOpacitySlider->value());
+-    auto catFit = m_ui->catFitComboBox->currentIndex();
+-    settings->set("CatFit", catFit == 0 ? "fit" : catFit == 1 ? "fill" : catFit == 2 ? "cover" : "strech");
+-    applySnow(m_ui->snowCheckBox->isChecked());
+ }
+ 
+ void AppearanceWidget::loadSettings()
+@@ -118,13 +102,6 @@ void AppearanceWidget::loadSettings()
+         fontSize = 11;
+     }
+     m_ui->fontSizeBox->setValue(fontSize);
+-
+-    m_ui->snowCheckBox->setChecked(settings->get("Snow").toBool());
+-
+-    m_ui->catOpacitySlider->setValue(settings->get("CatOpacity").toInt());
+-
+-    auto catFit = settings->get("CatFit").toString();
+-    m_ui->catFitComboBox->setCurrentIndex(catFit == "fit" ? 0 : catFit == "fill" ? 1 : catFit == "cover" ? 2 : 3);
+ }
+ 
+ void AppearanceWidget::retranslateUi()
+@@ -156,41 +133,15 @@ void AppearanceWidget::applyWidgetTheme(int index)
+     updateConsolePreview();
+ }
+ 
+-void AppearanceWidget::applyCatTheme(int index)
+-{
+-    auto settings = APPLICATION->settings();
+-    auto originalCat = settings->get("BackgroundCat").toString();
+-    auto newCat = m_ui->catPackComboBox->itemData(index).toString();
+-    if (originalCat != newCat) {
+-        settings->set("BackgroundCat", newCat);
+-    }
+-
+-    APPLICATION->currentCatChanged(index);
+-    updateCatPreview();
+-}
+-
+-void AppearanceWidget::applySnow(bool visible)
+-{
+-    auto settings = APPLICATION->settings();
+-    auto originalSnow = settings->get("Snow").toBool();
+-    if (originalSnow != visible) {
+-        settings->set("Snow", visible);
+-    }
+-
+-    APPLICATION->currentSnowChanged(visible);
+-}
+-
+ void AppearanceWidget::loadThemeSettings()
+ {
+     APPLICATION->themeManager()->refresh();
+ 
+     m_ui->iconsComboBox->blockSignals(true);
+     m_ui->widgetStyleComboBox->blockSignals(true);
+-    m_ui->catPackComboBox->blockSignals(true);
+ 
+     m_ui->iconsComboBox->clear();
+     m_ui->widgetStyleComboBox->clear();
+-    m_ui->catPackComboBox->clear();
+ 
+     SettingsObject* settings = APPLICATION->settings();
+ 
+@@ -221,23 +172,8 @@ void AppearanceWidget::loadThemeSettings()
+             m_ui->widgetStyleComboBox->setCurrentIndex(i);
+     }
+ 
+-    if (!m_themesOnly) {
+-        const QString currentCat = settings->get("BackgroundCat").toString();
+-        const auto cats = APPLICATION->themeManager()->getValidCatPacks();
+-        for (int i = 0; i < cats.count(); ++i) {
+-            const CatPack* cat = cats[i];
+-
+-            QIcon catIcon = QIcon(QString("%1").arg(cat->path()));
+-            m_ui->catPackComboBox->addItem(catIcon, cat->name(), cat->id());
+-
+-            if (currentCat == cat->id())
+-                m_ui->catPackComboBox->setCurrentIndex(i);
+-        }
+-    }
+-
+     m_ui->iconsComboBox->blockSignals(false);
+     m_ui->widgetStyleComboBox->blockSignals(false);
+-    m_ui->catPackComboBox->blockSignals(false);
+ }
+ 
+ void AppearanceWidget::updateConsolePreview()
+@@ -282,13 +218,3 @@ void AppearanceWidget::updateConsolePreview()
+     print(tr("[DEBUG] A secret debugging message..."), MessageLevel::Debug);
+     print(tr("[FATAL] A terrifying fatal error!"), MessageLevel::Fatal);
+ }
+-
+-void AppearanceWidget::updateCatPreview()
+-{
+-    QIcon catPackIcon(APPLICATION->themeManager()->getCatPack());
+-    m_ui->catPreview->setIcon(catPackIcon);
+-
+-    auto effect = dynamic_cast<QGraphicsOpacityEffect*>(m_ui->catPreview->graphicsEffect());
+-    if (effect)
+-        effect->setOpacity(m_ui->catOpacitySlider->value() / 100.0);
+-}
+diff --git a/launcher/ui/widgets/AppearanceWidget.h b/launcher/ui/widgets/AppearanceWidget.h
+index 957990f3a..b51614bd2 100644
+--- a/launcher/ui/widgets/AppearanceWidget.h
++++ b/launcher/ui/widgets/AppearanceWidget.h
+@@ -20,13 +20,8 @@
+ 
+ #pragma once
+ 
+-#include <QDialog>
+-
+-#include <translations/TranslationsModel.h>
+-#include <QTextCursor>
+-
+-class QTextCharFormat;
+-class SettingsObject;
++#include <QTextCharFormat>
++#include <QWidget>
+ 
+ namespace Ui {
+ class AppearanceWidget;
+@@ -47,14 +42,10 @@ class AppearanceWidget : public QWidget {
+    private:
+     void applyIconTheme(int index);
+     void applyWidgetTheme(int index);
+-    void applyCatTheme(int index);
+-    void applySnow(bool visible);
+     void loadThemeSettings();
+ 
+     void updateConsolePreview();
+-    void updateCatPreview();
+ 
+     Ui::AppearanceWidget* m_ui;
+     QTextCharFormat m_defaultFormat;
+-    bool m_themesOnly;
+ };
+diff --git a/launcher/ui/widgets/AppearanceWidget.ui b/launcher/ui/widgets/AppearanceWidget.ui
+index 6f7101880..6d0e553f3 100644
+--- a/launcher/ui/widgets/AppearanceWidget.ui
++++ b/launcher/ui/widgets/AppearanceWidget.ui
+@@ -28,16 +28,6 @@
+      <layout class="QVBoxLayout" name="verticalLayout_2">
+       <item>
+        <layout class="QGridLayout" name="gridLayout">
+-        <item row="2" column="3">
+-         <widget class="QPushButton" name="catPackFolder">
+-          <property name="toolTip">
+-           <string>View cat packs folder.</string>
+-          </property>
+-          <property name="text">
+-           <string>Open Folder</string>
+-          </property>
+-         </widget>
+-        </item>
+         <item row="0" column="3">
+          <widget class="QPushButton" name="widgetStyleFolder">
+           <property name="toolTip">
+@@ -58,19 +48,6 @@
+           </property>
+          </widget>
+         </item>
+-        <item row="2" column="0">
+-         <widget class="QLabel" name="catPackLabel">
+-          <property name="text">
+-           <string>&amp;Cat Pack:</string>
+-          </property>
+-          <property name="buddy">
+-           <cstring>catPackComboBox</cstring>
+-          </property>
+-         </widget>
+-        </item>
+-        <item row="2" column="2">
+-         <widget class="QComboBox" name="catPackComboBox"/>
+-        </item>
+         <item row="1" column="2">
+          <widget class="QComboBox" name="iconsComboBox">
+           <property name="sizePolicy">
+@@ -97,7 +74,7 @@
+           </property>
+          </widget>
+         </item>
+-        <item row="3" column="2">
++        <item row="2" column="2">
+          <widget class="QPushButton" name="reloadThemesButton">
+           <property name="sizePolicy">
+            <sizepolicy hsizetype="Maximum" vsizetype="Fixed">
+@@ -187,201 +164,6 @@
+         </item>
+        </layout>
+       </item>
+-      <item>
+-       <widget class="QCheckBox" name="snowCheckBox">
+-        <property name="text">
+-         <string>Enable Snow Effect (CPU intensive)</string>
+-        </property>
+-       </widget>
+-      </item>
+-      <item>
+-       <spacer name="verticalSpacer_2">
+-        <property name="orientation">
+-         <enum>Qt::Orientation::Vertical</enum>
+-        </property>
+-        <property name="sizeType">
+-         <enum>QSizePolicy::Policy::Fixed</enum>
+-        </property>
+-        <property name="sizeHint" stdset="0">
+-         <size>
+-          <width>0</width>
+-          <height>6</height>
+-         </size>
+-        </property>
+-       </spacer>
+-      </item>
+-      <item>
+-       <widget class="QLabel" name="catOpacityLabel">
+-        <property name="text">
+-         <string>Cat Opacity</string>
+-        </property>
+-       </widget>
+-      </item>
+-      <item>
+-       <widget class="QWidget" name="widget_2" native="true">
+-        <property name="maximumSize">
+-         <size>
+-          <width>300</width>
+-          <height>16777215</height>
+-         </size>
+-        </property>
+-        <layout class="QHBoxLayout" name="horizontalLayout_2">
+-         <property name="leftMargin">
+-          <number>0</number>
+-         </property>
+-         <property name="topMargin">
+-          <number>0</number>
+-         </property>
+-         <property name="rightMargin">
+-          <number>0</number>
+-         </property>
+-         <property name="bottomMargin">
+-          <number>0</number>
+-         </property>
+-        </layout>
+-       </widget>
+-      </item>
+-      <item>
+-       <widget class="QWidget" name="widget" native="true">
+-        <property name="maximumSize">
+-         <size>
+-          <width>300</width>
+-          <height>16777215</height>
+-         </size>
+-        </property>
+-        <layout class="QGridLayout" name="gridLayout_4">
+-         <property name="leftMargin">
+-          <number>0</number>
+-         </property>
+-         <property name="topMargin">
+-          <number>0</number>
+-         </property>
+-         <property name="rightMargin">
+-          <number>0</number>
+-         </property>
+-         <property name="bottomMargin">
+-          <number>0</number>
+-         </property>
+-         <item row="3" column="3">
+-          <widget class="QLabel" name="label_5">
+-           <property name="enabled">
+-            <bool>false</bool>
+-           </property>
+-           <property name="text">
+-            <string>Opaque</string>
+-           </property>
+-          </widget>
+-         </item>
+-         <item row="3" column="2">
+-          <spacer name="horizontalSpacer_4">
+-           <property name="orientation">
+-            <enum>Qt::Orientation::Horizontal</enum>
+-           </property>
+-           <property name="sizeHint" stdset="0">
+-            <size>
+-             <width>0</width>
+-             <height>0</height>
+-            </size>
+-           </property>
+-          </spacer>
+-         </item>
+-         <item row="3" column="1">
+-          <widget class="QLabel" name="label_4">
+-           <property name="enabled">
+-            <bool>false</bool>
+-           </property>
+-           <property name="text">
+-            <string>Transparent</string>
+-           </property>
+-          </widget>
+-         </item>
+-         <item row="2" column="0" colspan="4">
+-          <widget class="QSlider" name="catOpacitySlider">
+-           <property name="minimumSize">
+-            <size>
+-             <width>0</width>
+-             <height>0</height>
+-            </size>
+-           </property>
+-           <property name="maximum">
+-            <number>100</number>
+-           </property>
+-           <property name="orientation">
+-            <enum>Qt::Orientation::Horizontal</enum>
+-           </property>
+-          </widget>
+-         </item>
+-        </layout>
+-       </widget>
+-      </item>
+-      <item>
+-       <spacer name="verticalSpacer">
+-        <property name="orientation">
+-         <enum>Qt::Orientation::Vertical</enum>
+-        </property>
+-        <property name="sizeType">
+-         <enum>QSizePolicy::Policy::Fixed</enum>
+-        </property>
+-        <property name="sizeHint" stdset="0">
+-         <size>
+-          <width>0</width>
+-          <height>6</height>
+-         </size>
+-        </property>
+-       </spacer>
+-      </item>
+-      <item>
+-       <widget class="QLabel" name="catFitLabel">
+-        <property name="sizePolicy">
+-         <sizepolicy hsizetype="Maximum" vsizetype="Fixed">
+-          <horstretch>0</horstretch>
+-          <verstretch>0</verstretch>
+-         </sizepolicy>
+-        </property>
+-        <property name="text">
+-         <string>Cat Scaling</string>
+-        </property>
+-       </widget>
+-      </item>
+-      <item>
+-       <widget class="QComboBox" name="catFitComboBox">
+-        <property name="sizePolicy">
+-         <sizepolicy hsizetype="Maximum" vsizetype="Fixed">
+-          <horstretch>0</horstretch>
+-          <verstretch>0</verstretch>
+-         </sizepolicy>
+-        </property>
+-        <property name="sizeHint" stdset="0">
+-         <size>
+-          <width>96</width>
+-          <height>32</height>
+-         </size>
+-        </property>
+-        <property name="currentIndex">
+-         <number>0</number>
+-        </property>
+-        <item>
+-         <property name="text">
+-          <string>Fit</string>
+-         </property>
+-        </item>
+-        <item>
+-         <property name="text">
+-          <string>Fill</string>
+-         </property>
+-        </item>
+-        <item>
+-         <property name="text">
+-             <string>Cover</string>
+-         </property>
+-        </item>
+-           <item>
+-               <property name="text">
+-          <string>Stretch</string>
+-         </property>
+-        </item>
+-       </widget>
+-      </item>
+      </layout>
+     </widget>
+    </item>
+@@ -393,31 +175,6 @@
+      <layout class="QVBoxLayout" name="verticalLayout_3">
+       <item>
+        <layout class="QHBoxLayout" name="horizontalLayout_3">
+-        <item>
+-         <widget class="QPushButton" name="catPreview">
+-          <property name="sizePolicy">
+-           <sizepolicy hsizetype="Fixed" vsizetype="Minimum">
+-            <horstretch>0</horstretch>
+-            <verstretch>0</verstretch>
+-           </sizepolicy>
+-          </property>
+-          <property name="focusPolicy">
+-           <enum>Qt::FocusPolicy::NoFocus</enum>
+-          </property>
+-          <property name="text">
+-           <string/>
+-          </property>
+-          <property name="iconSize">
+-           <size>
+-               <width>64</width>
+-               <height>128</height>
+-           </size>
+-          </property>
+-          <property name="flat">
+-           <bool>true</bool>
+-          </property>
+-         </widget>
+-        </item>
+         <item>
+          <layout class="QVBoxLayout" name="verticalLayout_4">
+           <item>
+@@ -630,13 +387,9 @@
+   <tabstop>widgetStyleFolder</tabstop>
+   <tabstop>iconsComboBox</tabstop>
+   <tabstop>iconsFolder</tabstop>
+-  <tabstop>catPackComboBox</tabstop>
+-  <tabstop>catPackFolder</tabstop>
+   <tabstop>reloadThemesButton</tabstop>
+   <tabstop>consoleFont</tabstop>
+   <tabstop>fontSizeBox</tabstop>
+-  <tabstop>catFitComboBox</tabstop>
+-  <tabstop>catOpacitySlider</tabstop>
+   <tabstop>consolePreview</tabstop>
+  </tabstops>
+  <resources/>
+diff --git a/launcher/ui/widgets/EnvironmentVariables.ui b/launcher/ui/widgets/EnvironmentVariables.ui
+index 9b1638f78..9935f8641 100644
+--- a/launcher/ui/widgets/EnvironmentVariables.ui
++++ b/launcher/ui/widgets/EnvironmentVariables.ui
+@@ -94,9 +94,6 @@
+         <property name="itemsExpandable">
+          <bool>false</bool>
+         </property>
+-        <property name="animated">
+-         <bool>true</bool>
+-        </property>
+         <property name="expandsOnDoubleClick">
+          <bool>false</bool>
+         </property>
+diff --git a/launcher/ui/widgets/ProgressWidget.cpp b/launcher/ui/widgets/ProgressWidget.cpp
+index 69c7e6f17..90f861df4 100644
+--- a/launcher/ui/widgets/ProgressWidget.cpp
++++ b/launcher/ui/widgets/ProgressWidget.cpp
+@@ -1,5 +1,6 @@
+ // Licensed under the Apache-2.0 license. See README.md for details.
+ 
++#include "ui/GuiUtil.h"
+ #include "ProgressWidget.h"
+ #include <QEventLoop>
+ #include <QLabel>
+@@ -106,8 +107,7 @@ void ProgressWidget::handleTaskStatus(const QString& status)
+ }
+ void ProgressWidget::handleTaskProgress(qint64 current, qint64 total)
+ {
+-    m_bar->setMaximum(total);
+-    m_bar->setValue(current);
++    GuiUtil::setProgress(*m_bar, current, total);
+ }
+ void ProgressWidget::taskDestroyed()
+ {
+diff --git a/launcher/ui/widgets/SubTaskProgressBar.cpp b/launcher/ui/widgets/SubTaskProgressBar.cpp
+index b0e62e0f5..60aa0b662 100644
+--- a/launcher/ui/widgets/SubTaskProgressBar.cpp
++++ b/launcher/ui/widgets/SubTaskProgressBar.cpp
+@@ -18,6 +18,7 @@
+  */
+ 
+ #include "SubTaskProgressBar.h"
++#include "ui/GuiUtil.h"
+ #include "ui_SubTaskProgressBar.h"
+ 
+ unique_qobject_ptr<SubTaskProgressBar> SubTaskProgressBar::create(QWidget* parent)
+@@ -35,14 +36,9 @@ SubTaskProgressBar::~SubTaskProgressBar()
+     delete ui;
+ }
+ 
+-void SubTaskProgressBar::setRange(int min, int max)
++void SubTaskProgressBar::setProgress(qint64 current, qint64 total)
+ {
+-    ui->progressBar->setRange(min, max);
+-}
+-
+-void SubTaskProgressBar::setValue(int value)
+-{
+-    ui->progressBar->setValue(value);
++    GuiUtil::setProgress(*ui->progressBar, current, total);
+ }
+ 
+ void SubTaskProgressBar::setStatus(QString status)
+diff --git a/launcher/ui/widgets/SubTaskProgressBar.h b/launcher/ui/widgets/SubTaskProgressBar.h
+index cd08809f1..36ea29a0b 100644
+--- a/launcher/ui/widgets/SubTaskProgressBar.h
++++ b/launcher/ui/widgets/SubTaskProgressBar.h
+@@ -34,8 +34,7 @@ class SubTaskProgressBar : public QWidget {
+     SubTaskProgressBar(QWidget* parent = nullptr);
+     ~SubTaskProgressBar();
+ 
+-    void setRange(int min, int max);
+-    void setValue(int value);
++    void setProgress(qint64 current, qint64 total);
+     void setStatus(QString status);
+     void setDetails(QString details);
+ 
+diff --git a/launcher/ui/widgets/VersionSelectWidget.cpp b/launcher/ui/widgets/VersionSelectWidget.cpp
+index 01b876146..390bd6aa1 100644
+--- a/launcher/ui/widgets/VersionSelectWidget.cpp
++++ b/launcher/ui/widgets/VersionSelectWidget.cpp
+@@ -1,5 +1,6 @@
+ #include "VersionSelectWidget.h"
+ 
++#include "ui/GuiUtil.h"
+ #include <QApplication>
+ #include <QEvent>
+ #include <QHeaderView>
+@@ -157,8 +158,7 @@ void VersionSelectWidget::onTaskFailed(const QString& reason)
+ 
+ void VersionSelectWidget::changeProgress(qint64 current, qint64 total)
+ {
+-    sneakyProgressBar->setMaximum(total);
+-    sneakyProgressBar->setValue(current);
++    GuiUtil::setProgress(*sneakyProgressBar, current, total);
+ }
+ 
+ void VersionSelectWidget::currentRowChanged(const QModelIndex& current, const QModelIndex&)
+diff --git a/nix/unwrapped.nix b/nix/unwrapped.nix
+index c1091d775..40c407160 100644
+--- a/nix/unwrapped.nix
++++ b/nix/unwrapped.nix
+@@ -86,7 +86,6 @@ in
+         ]
+         ++ lib.optionals stdenv.hostPlatform.isDarwin [
+           (lib.cmakeFeature "INSTALL_BUNDLE" "nodeps")
+-          (lib.cmakeFeature "MACOSX_SPARKLE_UPDATE_FEED_URL" "''")
+           (lib.cmakeFeature "CMAKE_INSTALL_PREFIX" "${placeholder "out"}/Applications/")
+         ];
+ 
+diff --git a/program_info/org.freesmlauncher.FreesmLauncher.desktop.in b/program_info/org.freesmlauncher.FreesmLauncher.desktop.in
+index 416ca1b6e..a25ec621e 100644
+--- a/program_info/org.freesmlauncher.FreesmLauncher.desktop.in
++++ b/program_info/org.freesmlauncher.FreesmLauncher.desktop.in
+@@ -5,7 +5,7 @@ Comment=Discover, manage, and play Minecraft instances
+ Type=Application
+ Terminal=false
+ Exec=@Launcher_APP_BINARY_NAME@ %U
+-StartupNotify=true
++StartupNotify=false
+ Icon=@Launcher_AppID@
+ Categories=Game;ActionGame;AdventureGame;Simulation;PackageManager;
+ Keywords=game;minecraft;mc;
+diff --git a/program_info/org.freesmlauncher.FreesmLauncher.metainfo.xml.in b/program_info/org.freesmlauncher.FreesmLauncher.metainfo.xml.in
+index 31c01d027..25ab91a72 100644
+--- a/program_info/org.freesmlauncher.FreesmLauncher.metainfo.xml.in
++++ b/program_info/org.freesmlauncher.FreesmLauncher.metainfo.xml.in
+@@ -50,10 +50,6 @@
+       <caption>Instance management (from Prism Launcher)</caption>
+       <image type="source" width="960" height="659">https://prismlauncher.org/img/screenshots/PropertiesDark.png</image>
+     </screenshot>
+-    <screenshot>
+-      <caption>MiSide background :3</caption>
+-      <image type="source" width="1117" height="766">https://raw.githubusercontent.com/FreesmTeam/FreesmLauncher/refs/heads/develop/docs/screenshots/freesmlauncher_home_screenshot_opacity.png</image>
+-    </screenshot>
+     <screenshot>
+       <caption>Customization</caption>
+       <image type="source" width="1264" height="809">https://raw.githubusercontent.com/FreesmTeam/FreesmLauncher/refs/heads/develop/docs/screenshots/freesmlauncher_settings_theme_screenshot.png</image>
+@@ -68,7 +64,6 @@
+   <url type="contact">https://github.com/FreesmTeam/FreesmLauncher/</url>
+   <url type="vcs-browser">https://github.com/FreesmTeam/FreesmLauncher</url>
+   <url type="contribute">https://github.com/FreesmTeam/FreesmLauncher/blob/develop/CONTRIBUTING.md</url>
+-  <url type="translate">https://hosted.weblate.org/projects/freesmlauncher/freesmlauncher-launcher/</url>
+   <content_rating type="oars-1.1">
+     <content_attribute id="violence-fantasy">moderate</content_attribute>
+     <content_attribute id="social-chat">intense</content_attribute>
+diff --git a/program_info/win_install.nsi.in b/program_info/win_install.nsi.in
+index 28fe9d717..c70be5f0f 100644
+--- a/program_info/win_install.nsi.in
++++ b/program_info/win_install.nsi.in
+@@ -37,72 +37,6 @@ OutFile "../@Launcher_CommonName@-Setup.exe"
+ ; Languages
+ 
+ !insertmacro MUI_LANGUAGE "English"
+-!insertmacro MUI_LANGUAGE "French"
+-!insertmacro MUI_LANGUAGE "German"
+-!insertmacro MUI_LANGUAGE "Spanish"
+-!insertmacro MUI_LANGUAGE "SpanishInternational"
+-!insertmacro MUI_LANGUAGE "SimpChinese"
+-!insertmacro MUI_LANGUAGE "TradChinese"
+-!insertmacro MUI_LANGUAGE "Japanese"
+-!insertmacro MUI_LANGUAGE "Korean"
+-!insertmacro MUI_LANGUAGE "Italian"
+-!insertmacro MUI_LANGUAGE "Dutch"
+-!insertmacro MUI_LANGUAGE "Danish"
+-!insertmacro MUI_LANGUAGE "Swedish"
+-!insertmacro MUI_LANGUAGE "Norwegian"
+-!insertmacro MUI_LANGUAGE "NorwegianNynorsk"
+-!insertmacro MUI_LANGUAGE "Finnish"
+-!insertmacro MUI_LANGUAGE "Greek"
+-!insertmacro MUI_LANGUAGE "Russian"
+-!insertmacro MUI_LANGUAGE "Portuguese"
+-!insertmacro MUI_LANGUAGE "PortugueseBR"
+-!insertmacro MUI_LANGUAGE "Polish"
+-!insertmacro MUI_LANGUAGE "Ukrainian"
+-!insertmacro MUI_LANGUAGE "Czech"
+-!insertmacro MUI_LANGUAGE "Slovak"
+-!insertmacro MUI_LANGUAGE "Croatian"
+-!insertmacro MUI_LANGUAGE "Bulgarian"
+-!insertmacro MUI_LANGUAGE "Hungarian"
+-!insertmacro MUI_LANGUAGE "Thai"
+-!insertmacro MUI_LANGUAGE "Romanian"
+-!insertmacro MUI_LANGUAGE "Latvian"
+-!insertmacro MUI_LANGUAGE "Macedonian"
+-!insertmacro MUI_LANGUAGE "Estonian"
+-!insertmacro MUI_LANGUAGE "Turkish"
+-!insertmacro MUI_LANGUAGE "Lithuanian"
+-!insertmacro MUI_LANGUAGE "Slovenian"
+-!insertmacro MUI_LANGUAGE "Serbian"
+-!insertmacro MUI_LANGUAGE "SerbianLatin"
+-!insertmacro MUI_LANGUAGE "Arabic"
+-!insertmacro MUI_LANGUAGE "Farsi"
+-!insertmacro MUI_LANGUAGE "Hebrew"
+-!insertmacro MUI_LANGUAGE "Indonesian"
+-!insertmacro MUI_LANGUAGE "Mongolian"
+-!insertmacro MUI_LANGUAGE "Luxembourgish"
+-!insertmacro MUI_LANGUAGE "Albanian"
+-!insertmacro MUI_LANGUAGE "Breton"
+-!insertmacro MUI_LANGUAGE "Belarusian"
+-!insertmacro MUI_LANGUAGE "Icelandic"
+-!insertmacro MUI_LANGUAGE "Malay"
+-!insertmacro MUI_LANGUAGE "Bosnian"
+-!insertmacro MUI_LANGUAGE "Kurdish"
+-!insertmacro MUI_LANGUAGE "Irish"
+-!insertmacro MUI_LANGUAGE "Uzbek"
+-!insertmacro MUI_LANGUAGE "Galician"
+-!insertmacro MUI_LANGUAGE "Afrikaans"
+-!insertmacro MUI_LANGUAGE "Catalan"
+-!insertmacro MUI_LANGUAGE "Esperanto"
+-!insertmacro MUI_LANGUAGE "Asturian"
+-!insertmacro MUI_LANGUAGE "Basque"
+-!insertmacro MUI_LANGUAGE "Pashto"
+-!insertmacro MUI_LANGUAGE "ScotsGaelic"
+-!insertmacro MUI_LANGUAGE "Georgian"
+-!insertmacro MUI_LANGUAGE "Vietnamese"
+-!insertmacro MUI_LANGUAGE "Welsh"
+-!insertmacro MUI_LANGUAGE "Armenian"
+-!insertmacro MUI_LANGUAGE "Corsican"
+-!insertmacro MUI_LANGUAGE "Tatar"
+-!insertmacro MUI_LANGUAGE "Hindi"
+ 
+ ;--------------------------------
+ 
+@@ -376,7 +310,6 @@ Section "@Launcher_DisplayName@"
+ 
+   File "@Launcher_APP_BINARY_NAME@.exe"
+   File "@Launcher_APP_BINARY_NAME@_filelink.exe"
+-  File "@Launcher_APP_BINARY_NAME@_updater.exe"
+   File "qt.conf"
+   File *.dll
+   File /r "iconengines"
+@@ -472,7 +405,6 @@ Section "Uninstall"
+ 
+   Delete $INSTDIR\@Launcher_APP_BINARY_NAME@.exe
+   Delete $INSTDIR\@Launcher_APP_BINARY_NAME@_filelink.exe
+-  Delete $INSTDIR\@Launcher_APP_BINARY_NAME@_updater.exe
+   Delete $INSTDIR\qt.conf
+   Delete $INSTDIR\*.dll
+ 
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index aa4b585f6..0c2f2a998 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -57,10 +57,6 @@ ecm_add_test(Version_test.cpp LINK_LIBRARIES Launcher_logic Qt${QT_VERSION_MAJOR
+ ecm_add_test(MetaComponentParse_test.cpp LINK_LIBRARIES Launcher_logic Qt${QT_VERSION_MAJOR}::Test
+     TEST_NAME MetaComponentParse)
+ 
+-ecm_add_test(CatPack_test.cpp LINK_LIBRARIES Launcher_logic Qt${QT_VERSION_MAJOR}::Test
+-    TEST_NAME CatPack)
+-
+-
+ ecm_add_test(XmlLogs_test.cpp LINK_LIBRARIES Launcher_logic Qt${QT_VERSION_MAJOR}::Test
+         TEST_NAME XmlLogs)
+ 
+diff --git a/tests/ForkRuntime_test.cpp b/tests/ForkRuntime_test.cpp
+index 820e3e819..34188ca32 100644
+--- a/tests/ForkRuntime_test.cpp
++++ b/tests/ForkRuntime_test.cpp
+@@ -1,9 +1,13 @@
+ // SPDX-License-Identifier: GPL-3.0-only
++#include <QProgressBar>
++#include <QStyleFactory>
+ #include <QTemporaryDir>
+ #include <QtTest>
+ 
+ #include "LoggedProcess.h"
+ #include "minecraft/GameRuntimePaths.h"
++#include "ui/GuiUtil.h"
++#include "ui/themes/HintOverrideProxyStyle.h"
+ 
+ class ForkRuntimeTest : public QObject {
+     Q_OBJECT
+@@ -49,7 +53,31 @@ class ForkRuntimeTest : public QObject {
+         QVERIFY(GameRuntimePaths::prepare(instance.absolutePath(), overrides));
+         QCOMPARE(overrides, expected);
+     }
++
++    void staticProgress()
++    {
++        QProgressBar bar;
++        GuiUtil::setProgress(bar, 25, 100);
++        QCOMPARE(bar.maximum(), 100);
++        QCOMPARE(bar.value(), 25);
++
++        GuiUtil::setProgress(bar, 0, 0);
++        QCOMPARE(bar.minimum(), 0);
++        QVERIFY(bar.maximum() > 0);
++        QVERIFY(bar.text().isEmpty());
++
++        constexpr qint64 total = 8LL * 1024 * 1024 * 1024;
++        GuiUtil::setProgress(bar, total, total);
++        QCOMPARE(bar.value(), bar.maximum());
++    }
++
++    void staticWidgetStyle()
++    {
++        HintOverrideProxyStyle style(QStyleFactory::create("Fusion"));
++        QCOMPARE(style.styleHint(QStyle::SH_Widget_Animate), 0);
++        QCOMPARE(style.styleHint(QStyle::SH_Widget_Animation_Duration), 0);
++    }
+ };
+ 
+-QTEST_GUILESS_MAIN(ForkRuntimeTest)
++QTEST_MAIN(ForkRuntimeTest)
+ #include "ForkRuntime_test.moc"

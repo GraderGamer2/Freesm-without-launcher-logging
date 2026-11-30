@@ -3,7 +3,7 @@
 ## Initial baseline
 
 - Maintain the patches against Freesm 2.3.2 at `55874239421c2ed13be013008a9e1462824838c4`.
-- Gate builds on signed tags, known dependency endpoints, patch application, source audit, compilation, tests and AppImage checks.
+- Gate builds on signed tags, known dependency endpoints, patch application, source audit, compilation, tests and AppImage checks. Apply the feature removals and verify the result on every upstream stable release.
 - Record the delivered AppImage size and build results in the release metadata.
 
 ## Verification limits
