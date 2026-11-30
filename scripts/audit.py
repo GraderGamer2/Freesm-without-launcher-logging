@@ -28,6 +28,10 @@ PATHS = {
     "QStandardPaths", "QTemporaryDir", "QTemporaryFile", "QSettings", "QNetworkDiskCache",
     "temp_directory_path", "mkstemp", "mkdtemp", "tempPath", "homePath", "qputenv", "setCurrent",
 }
+QT_SDK_MODULES = {
+    "QtSql", "QtHelp", "QtDesigner", "QtPrintSupport", "Sql", "PrintSupport",
+    "QHelpEngine", "QHelpEngineCore", "QPrinter", "QPrintDialog", "QPrintPreviewDialog", "libqgtk3",
+}
 FORBIDDEN = {"appDebugOutput", "m_updateLogPath", "logUpdate", "clearUpdateLog", "ViewLogWindow", "actionViewLog", "actionViewLogsFolder"}
 PURE_ACCESSORS = {
     "arg", "toUtf8", "toLatin1", "toString", "absolutePath", "absoluteFilePath", "canonicalFilePath", "isEmpty",
@@ -89,6 +93,8 @@ def scan_file(name, text):
                 rule = "review-qt-debug-expression"
         elif word in ERRORS | SINKS:
             rule = "diagnostic-call"
+        elif word in QT_SDK_MODULES or word.startswith(("QSql", "QDesigner")):
+            rule = "qt-runtime-dependency"
         elif word in PATHS or word.startswith(("XDG_CONFIG", "XDG_DATA", "XDG_CACHE", "XDG_STATE")):
             rule = "data-path"
         elif word in {"getenv", "qgetenv", "qEnvironmentVariable", "getProperty"} and any(

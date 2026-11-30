@@ -94,6 +94,10 @@ class LoggingAuditTests(unittest.TestCase):
         moved = scan_file(name, '\n/* qWarning ignored */\n\n' + source)
         self.assertEqual(list(new_findings(initial, moved)), [])
 
+    def test_new_qt_sdk_runtime_dependency_needs_review(self):
+        found = list(scan_file("launcher/new/feature.cpp", '#include <QSqlDatabase>'))
+        self.assertTrue(any(item[2] == "qt-runtime-dependency" for item in found))
+
     def test_new_path_resolvers_need_review(self):
         result = list(scan_file("launcher/cache.cpp", 'return QStandardPaths::writableLocation(QStandardPaths::CacheLocation);'))
         self.assertTrue(result)

@@ -22,7 +22,17 @@ while read -r digest name url; do
 done < "$root/policy/appimage-tools.tsv"
 
 cmake --install "$build" --prefix "$appdir" --strip
-"$tools/sharun" lib4bin --hard-links --with-hooks --dst-dir "$appdir" "$appdir"/bin/* "$qt_plugins"/*/*.so
+# Match the runtime coverage of the official AppImage. These Qt SDK tools
+# and optional backends are absent from the official 2.3.2 package.
+shopt -s nullglob
+runtime_plugins=()
+for plugin in "$qt_plugins"/*/*.so; do
+    case "${plugin#"$qt_plugins"/}" in
+        designer/*|help/*|qmllint/*|qmlls/*|qmltooling/*|sqldrivers/*|printsupport/*|platformthemes/libqgtk3.so) continue ;;
+    esac
+    runtime_plugins+=("$plugin")
+done
+"$tools/sharun" lib4bin --hard-links --with-hooks --dst-dir "$appdir" "$appdir"/bin/* "${runtime_plugins[@]}"
 # The packer retains the Qt installation path below shared/lib. Point Qt
 # at the copy explicitly so distro Qt and the standalone Qt SDK both work.
 offscreen=$(find "$appdir/shared/lib" -type f -path '*/platforms/libqoffscreen.so' -print -quit)
