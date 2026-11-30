@@ -1,0 +1,852 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Mon, 30 Nov 2026 07:59:06 +0700
+Subject: [PATCH 2/3] Keep Freesm data and game runtime paths under the fork
+ root
+
+---
+ CMakeLists.txt                                |   6 +-
+ launcher/Application.cpp                      |  64 ++++++---
+ launcher/CMakeLists.txt                       |   3 +
+ launcher/FreesmDataMigration.cpp              | 133 ++++++++++++++++++
+ launcher/FreesmDataMigration.h                |   7 +
+ launcher/LauncherPaths.h                      |  30 ++++
+ launcher/minecraft/GameRuntimePaths.h         |  70 +++++++++
+ launcher/minecraft/MinecraftInstance.cpp      |   2 +
+ .../minecraft/launch/LauncherPartLaunch.cpp   |   7 +
+ .../technic/SolderPackInstallTask.cpp         |   7 +
+ .../modplatform/import_ftb/ImportFTBPage.cpp  |   7 +-
+ launcher/updater/PrismExternalUpdater.cpp     |   3 +-
+ .../updater/prismupdater/AppImageUpdateFile.h |  32 +++++
+ launcher/updater/prismupdater/GitHubRelease.h |   3 +-
+ .../updater/prismupdater/PrismUpdater.cpp     |  86 ++++++++---
+ launcher/updater/prismupdater/PrismUpdater.h  |   3 +-
+ program_info/CMakeLists.txt                   |   4 +-
+ 17 files changed, 416 insertions(+), 51 deletions(-)
+ create mode 100644 launcher/FreesmDataMigration.cpp
+ create mode 100644 launcher/FreesmDataMigration.h
+ create mode 100644 launcher/LauncherPaths.h
+ create mode 100644 launcher/minecraft/GameRuntimePaths.h
+ create mode 100644 launcher/updater/prismupdater/AppImageUpdateFile.h
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 15760bff9..457e12523 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -172,7 +172,7 @@ endif()
+ 
+ ######## Set URLs ########
+ set(Launcher_NEWS_RSS_URL "https://freesmlauncher.org/feed" CACHE STRING "URL to fetch Freesm Launcher's news RSS feed from.")
+-set(Launcher_NEWS_OPEN_URL "https://github.com/FreesmTeam/FreesmLauncher/releases" CACHE STRING "URL that gets opened when the user clicks 'More News'")
++set(Launcher_NEWS_OPEN_URL "https://github.com/GraderGamer2/Freesm-without-launcher-logging/releases" CACHE STRING "URL that gets opened when the user clicks 'More News'")
+ set(Launcher_WIKI_URL "https://prismlauncher.org/wiki/" CACHE STRING "URL that gets opened when the user clicks 'Launcher Help'")
+ set(Launcher_HELP_URL "https://prismlauncher.org/wiki/help-pages/%1" CACHE STRING "URL (with arg %1 to be substituted with page-id) that gets opened when the user requests help in a dialog window")
+ set(Launcher_LOGIN_CALLBACK_URL "https://freesmlauncher.org/successful-login" CACHE STRING "URL that gets opened when the user successfully logins.")
+@@ -192,7 +192,7 @@ set(Launcher_VERSION_NAME4_COMMA "${Launcher_VERSION_MAJOR},${Launcher_VERSION_M
+ set(Launcher_BUILD_PLATFORM "unknown" CACHE STRING "A short string identifying the platform that this build was built for. Only used to display in the about dialog.")
+ 
+ # Github repo URL with releases for updater
+-set(Launcher_UPDATER_GITHUB_REPO "https://github.com/FreesmTeam/FreesmLauncher" CACHE STRING "Base github URL for the updater.")
++set(Launcher_UPDATER_GITHUB_REPO "https://github.com/GraderGamer2/Freesm-without-launcher-logging" CACHE STRING "Base github URL for the updater.")
+ 
+ # Name to help updater identify valid artifacts
+ set(Launcher_BUILD_ARTIFACT "" CACHE STRING "Artifact name to help the updater identify valid artifacts.")
+@@ -207,7 +207,7 @@ set(Launcher_IMGUR_CLIENT_ID "5b97b0713fba4a3" CACHE STRING "Client ID you can g
+ set(Launcher_DISCORD_CLIENT_ID "1378362128125263882" CACHE STRING "Discord application ID")
+ 
+ # Bug tracker URL
+-set(Launcher_BUG_TRACKER_URL "https://github.com/FreesmTeam/FreesmLauncher/issues" CACHE STRING "URL for the bug tracker.")
++set(Launcher_BUG_TRACKER_URL "https://github.com/GraderGamer2/Freesm-without-launcher-logging/issues" CACHE STRING "URL for the bug tracker.")
+ 
+ # Translations Platform URL
+ set(Launcher_TRANSLATIONS_URL "https://hosted.weblate.org/projects/freesmlauncher/freesmlauncher-launcher/" CACHE STRING "URL for the translations platform.")
+diff --git a/launcher/Application.cpp b/launcher/Application.cpp
+index 15b79a5c7..e51ddc695 100644
+--- a/launcher/Application.cpp
++++ b/launcher/Application.cpp
+@@ -46,6 +46,8 @@
+ #include "BuildConfig.h"
+ 
+ #include "DataMigrationTask.h"
++#include "FreesmDataMigration.h"
++#include "LauncherPaths.h"
+ #include "java/JavaInstallList.h"
+ #include "net/PasteUpload.h"
+ #include "tasks/Task.h"
+@@ -143,10 +145,6 @@
+ #include "gamemode_client.h"
+ #endif
+ 
+-#if defined(Q_OS_LINUX)
+-#include <sys/statvfs.h>
+-#endif
+-
+ #if defined(Q_OS_FREEBSD) || defined(Q_OS_OPENBSD)
+ #include <sys/mount.h>
+ #include <sys/types.h>
+@@ -266,6 +264,9 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
+           { "show-window", "Show the main launcher window (useful in combination with --launch)" },
+           { { "I", "import" }, "Import instance or resource from specified local path or URL", "url" },
+           { "show", "Opens the window for the specified instance (by instance ID)", "show" } });
++#ifdef Q_OS_LINUX
++    parser.addOption({ "migrate-from", tr("Copy a closed Freesm installation to a new data directory."), tr("directory") });
++#endif
+     // Has to be positional for some OS to handle that properly
+     parser.addPositionalArgument("URL", "Import the resource(s) at the given URL(s) (same as -I / --import)", "[URL...]");
+ 
+@@ -337,7 +338,7 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
+         if (DesktopServices::isSnap()) {
+             foo = QDir(qEnvironmentVariable("SNAP_USER_COMMON"));
+         } else {
+-            foo = QDir(FS::PathCombine(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation), ".."));
++            foo = QDir(LauncherPaths::defaultDataRoot());
+         }
+ 
+         dataPath = foo.absolutePath();
+@@ -353,6 +354,36 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
+ #endif
+     }
+ 
++    dataPath = QDir(dataPath).absolutePath();
++#ifdef Q_OS_LINUX
++    if (parser.isSet("migrate-from")) {
++        const auto error = migrateFreesmData(parser.value("migrate-from"), dataPath, BuildConfig.LAUNCHER_CONFIGFILE);
++        if (!error.isEmpty()) {
++            std::cerr << error.toLocal8Bit().constData() << '\n';
++            m_status = Application::Failed;
++        } else {
++            m_status = Application::Succeeded;
++        }
++        return;
++    }
++
++    const auto legacyRoot = LauncherPaths::legacyDataRoot();
++    if (dataPath == LauncherPaths::defaultDataRoot() && !QFileInfo::exists(dataPath) &&
++        QFileInfo::exists(FS::PathCombine(legacyRoot, BuildConfig.LAUNCHER_CONFIGFILE))) {
++        auto choice = QMessageBox::question(nullptr, BuildConfig.LAUNCHER_DISPLAYNAME,
++                                            tr("Copy an existing Freesm installation from %1 to %2? Close the original launcher before copying.")
++                                                .arg(legacyRoot, dataPath),
++                                            QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
++        if (choice == QMessageBox::Yes) {
++            const auto error = migrateFreesmData(legacyRoot, dataPath, BuildConfig.LAUNCHER_CONFIGFILE);
++            if (!error.isEmpty()) {
++                showFatalErrorMessage(tr("Freesm data migration failed"), error);
++                return;
++            }
++        }
++    }
++#endif
++
+     if (!FS::ensureFolderPathExists(dataPath)) {
+         showFatalErrorMessage(
+             "The launcher data folder could not be created.",
+@@ -530,7 +561,11 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
+         m_settings->registerSetting("InstanceDir", "instances");
+         m_settings->registerSetting({ "CentralModsDir", "ModsDir" }, "mods");
+         m_settings->registerSetting("IconsDir", "icons");
++#ifdef Q_OS_LINUX
++        m_settings->registerSetting("DownloadsDir", "downloads");
++#else
+         m_settings->registerSetting("DownloadsDir", QStandardPaths::writableLocation(QStandardPaths::DownloadLocation));
++#endif
+         m_settings->registerSetting("DownloadsDirWatchRecursive", false);
+         m_settings->registerSetting("MoveModsFromDownloadsDir", false);
+         m_settings->registerSetting("SkinsDir", "skins");
+@@ -980,24 +1015,12 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
+         }
+     }
+ 
++#if defined(Q_OS_FREEBSD) || defined(Q_OS_OPENBSD)
+     // notify user if /tmp is mounted with `noexec` (#1693)
+     QString jvmArgs = m_settings->get("JvmArgs").toString();
+     if (jvmArgs.indexOf("java.io.tmpdir") == -1) { /* java.io.tmpdir is a valid workaround, so don't annoy */
+-        bool is_tmp_noexec = false;
+-
+-#if defined(Q_OS_LINUX)
+-
+-        struct statvfs tmp_stat;
+-        statvfs("/tmp", &tmp_stat);
+-        is_tmp_noexec = tmp_stat.f_flag & ST_NOEXEC;
+-
+-#elif defined(Q_OS_FREEBSD) || defined(Q_OS_OPENBSD)
+-
+-        struct statfs tmp_stat;
+-        statfs("/tmp", &tmp_stat);
+-        is_tmp_noexec = tmp_stat.f_flags & MNT_NOEXEC;
+-
+-#endif
++        struct statfs tmp_stat {};
++        const bool is_tmp_noexec = statfs("/tmp", &tmp_stat) == 0 && (tmp_stat.f_flags & MNT_NOEXEC);
+ 
+         if (is_tmp_noexec) {
+             auto infoMsg =
+@@ -1015,6 +1038,7 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
+             msgBox->open();
+         }
+     }
++#endif
+ 
+     if (qgetenv("XDG_CURRENT_DESKTOP") == "gamescope") {
+         installEventFilter(new ToolTipFilter);
+diff --git a/launcher/CMakeLists.txt b/launcher/CMakeLists.txt
+index 23e60921d..8d4dd4535 100644
+--- a/launcher/CMakeLists.txt
++++ b/launcher/CMakeLists.txt
+@@ -842,6 +842,9 @@ SET(LAUNCHER_SOURCES
+     Application.cpp
+     DataMigrationTask.h
+     DataMigrationTask.cpp
++    FreesmDataMigration.cpp
++    FreesmDataMigration.h
++    LauncherPaths.h
+     ApplicationMessage.h
+     ApplicationMessage.cpp
+     SysInfo.h
+diff --git a/launcher/FreesmDataMigration.cpp b/launcher/FreesmDataMigration.cpp
+new file mode 100644
+index 000000000..211da0a93
+--- /dev/null
++++ b/launcher/FreesmDataMigration.cpp
+@@ -0,0 +1,133 @@
++// SPDX-License-Identifier: GPL-3.0-only
++#include "FreesmDataMigration.h"
++
++#ifdef Q_OS_LINUX
++#include <QCoreApplication>
++#include <QDir>
++#include <QFile>
++#include <QFileInfo>
++#include <QRegularExpression>
++#include <QSettings>
++#include <QTemporaryDir>
++
++#include <cerrno>
++#include <cstring>
++#include <fcntl.h>
++#include <filesystem>
++#include <linux/fs.h>
++#include <sys/syscall.h>
++#include <unistd.h>
++
++namespace {
++namespace fs = std::filesystem;
++
++fs::path localPath(const QString &path)
++{
++    return QFile::encodeName(path).constData();
++}
++
++QString errorText(const char *message)
++{
++    return QCoreApplication::translate("FreesmDataMigration", message);
++}
++
++bool usableConfig(const QFileInfo &file)
++{
++    return file.isFile() && file.isReadable() && !file.isSymLink();
++}
++
++QString relativeTo(const QString &path, const QString &root)
++{
++    const QString relative = QDir(root).relativeFilePath(QDir::cleanPath(path));
++    if (QDir::isAbsolutePath(relative) || relative == ".." || relative.startsWith("../"))
++        return {};
++    return relative;
++}
++
++bool rewritePaths(QSettings &settings, const QStringList &keys, const QString &source, const QString &destination)
++{
++    for (const auto &key : keys) {
++        const QString path = settings.value(key).toString();
++        if (QDir::isAbsolutePath(path)) {
++            const auto relative = relativeTo(path, source);
++            if (!relative.isEmpty())
++                settings.setValue(key, QDir(destination).absoluteFilePath(relative));
++        }
++    }
++    settings.sync();
++    return settings.status() == QSettings::NoError;
++}
++
++}
++
++QString migrateFreesmData(const QString &sourcePath, const QString &destinationPath, const QString &configName)
++{
++    const QDir source(QDir(sourcePath).canonicalPath());
++    const QFileInfo target(destinationPath);
++    const QString destination = target.absoluteFilePath();
++    if (QDir(sourcePath).canonicalPath().isEmpty() || !usableConfig(source.absoluteFilePath(configName)))
++        return errorText("The selected directory does not contain a readable Freesm configuration.");
++    if (target.exists() || target.isSymLink() || !relativeTo(destination, source.absolutePath()).isEmpty())
++        return errorText("The new Freesm directory must be absent and outside the original directory.");
++    if (QFileInfo::exists(source.absoluteFilePath(".prism_launcher_update.lock")))
++        return errorText("The original installation has a pending update. Resolve it before copying your data.");
++
++    QTemporaryDir staging(target.dir().absoluteFilePath(".freesm-migration-XXXXXX"));
++    if (!staging.isValid())
++        return staging.errorString();
++    const QDir staged(staging.path());
++
++    static const QRegularExpression launcherLog(
++        QStringLiteral("^(?:freesmlauncher(?:updater(?:-checkonly)?)?-[0-9]+|prism_launcher_update)\\.log$"),
++        QRegularExpression::CaseInsensitiveOption);
++    for (const auto &entry : source.entryInfoList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot)) {
++        const auto name = entry.fileName();
++        if (name == "logs" || name == "qtlogging.ini" || name == "live.check" || name.startsWith(".prism_launcher_update")
++            || launcherLog.match(name).hasMatch()) {
++            continue;
++        }
++        std::error_code error;
++        fs::copy(localPath(entry.absoluteFilePath()), localPath(staged.absoluteFilePath(name)),
++                 fs::copy_options::recursive | fs::copy_options::copy_symlinks, error);
++        if (error)
++            return errorText("Could not copy %1: %2").arg(name, QString::fromStdString(error.message()));
++    }
++
++    QSettings settings(staged.absoluteFilePath(configName), QSettings::IniFormat);
++    const auto instanceSetting = settings.value("InstanceDir", "instances").toString();
++    const auto instanceRelative = QDir::isAbsolutePath(instanceSetting) ? relativeTo(instanceSetting, source.absolutePath())
++                                                                        : relativeTo(source.absoluteFilePath(instanceSetting), source.absolutePath());
++    if (!rewritePaths(settings, { "InstanceDir", "CentralModsDir", "IconsDir", "DownloadsDir", "SkinsDir", "JavaDir",
++                                 "JavaPath", "CustomOpenALPath", "CustomGLFWPath", "FTBAppInstancesPath" },
++                      source.absolutePath(), destination)) {
++        return errorText("Could not save the copied Freesm configuration.");
++    }
++
++    if (!instanceRelative.isEmpty()) {
++        const QDir instances(staged.absoluteFilePath(instanceRelative));
++        // An explicit linked or external instance directory remains shared with the old installation.
++        const auto canonical = instances.canonicalPath();
++        if (!canonical.isEmpty() && canonical.startsWith(staged.absolutePath() + "/")) {
++            for (const auto &instance : instances.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks)) {
++                const auto config = QDir(instance.absoluteFilePath()).absoluteFilePath("instance.cfg");
++                if (!usableConfig(config))
++                    continue;
++                QSettings instanceSettings(config, QSettings::IniFormat);
++                if (!rewritePaths(instanceSettings, { "JavaPath", "CustomOpenALPath", "CustomGLFWPath" },
++                                  source.absolutePath(), destination)) {
++                    return errorText("Could not save the copied configuration for %1.").arg(instance.fileName());
++                }
++            }
++        }
++    }
++
++    // A sibling staging directory lets Linux promote the complete copy atomically.
++    // RENAME_NOREPLACE also protects a destination created by a concurrent launcher.
++    const auto from = QFile::encodeName(staging.path());
++    const auto to = QFile::encodeName(destination);
++    if (::syscall(SYS_renameat2, AT_FDCWD, from.constData(), AT_FDCWD, to.constData(), RENAME_NOREPLACE) != 0)
++        return errorText("Could not install the copied Freesm data: %1").arg(QString::fromLocal8Bit(std::strerror(errno)));
++    staging.setAutoRemove(false);
++    return {};
++}
++#endif
+diff --git a/launcher/FreesmDataMigration.h b/launcher/FreesmDataMigration.h
+new file mode 100644
+index 000000000..778d504de
+--- /dev/null
++++ b/launcher/FreesmDataMigration.h
+@@ -0,0 +1,7 @@
++// SPDX-License-Identifier: GPL-3.0-only
++#pragma once
++
++#include <QString>
++
++// Copies an existing Freesm data root into a new directory. An empty result means success.
++QString migrateFreesmData(const QString &sourcePath, const QString &destinationPath, const QString &configName);
+diff --git a/launcher/LauncherPaths.h b/launcher/LauncherPaths.h
+new file mode 100644
+index 000000000..520ab272d
+--- /dev/null
++++ b/launcher/LauncherPaths.h
+@@ -0,0 +1,30 @@
++// SPDX-License-Identifier: GPL-3.0-only
++#pragma once
++
++#include <QDir>
++#include <QStandardPaths>
++
++namespace LauncherPaths {
++
++inline QString legacyDataRoot()
++{
++    return QDir::cleanPath(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/.."));
++}
++
++inline QString defaultDataRoot()
++{
++#ifdef Q_OS_LINUX
++    return QDir::home().absoluteFilePath(QStringLiteral(".freesm_launcher"));
++#else
++    return legacyDataRoot();
++#endif
++}
++
++inline QString temporaryDirectory(const QString &dataRoot)
++{
++    const QDir root(dataRoot);
++    const QString path = QStringLiteral("cache/tmp");
++    return root.mkpath(path) ? root.absoluteFilePath(path) : QString();
++}
++
++}
+diff --git a/launcher/minecraft/GameRuntimePaths.h b/launcher/minecraft/GameRuntimePaths.h
+new file mode 100644
+index 000000000..9ebcb5be5
+--- /dev/null
++++ b/launcher/minecraft/GameRuntimePaths.h
+@@ -0,0 +1,70 @@
++// SPDX-License-Identifier: GPL-3.0-only
++#pragma once
++
++#include <QDir>
++#include <QProcessEnvironment>
++#include <QStringList>
++
++#include <utility>
++
++namespace GameRuntimePaths {
++
++inline QDir root(const QString &instance)
++{
++    return QDir(QDir(instance).absoluteFilePath(QStringLiteral(".freesm-runtime")));
++}
++
++inline void setDefaults(QProcessEnvironment &env, const QString &instance)
++{
++#ifdef Q_OS_LINUX
++    const QDir runtime = root(instance);
++    const auto setSearchPath = [&env](const QString &homeVariable, const QString &dirsVariable, const QString &homeDefault, const QString &dirsDefault) {
++        const auto homePath = env.value(homeVariable, QDir::home().absoluteFilePath(homeDefault));
++        const auto systemDirs = env.value(dirsVariable, dirsDefault);
++        if (QDir::isAbsolutePath(homePath))
++            env.insert(dirsVariable, homePath + ':' + systemDirs);
++    };
++    setSearchPath("XDG_CONFIG_HOME", "XDG_CONFIG_DIRS", ".config", "/etc/xdg");
++    setSearchPath("XDG_DATA_HOME", "XDG_DATA_DIRS", ".local/share", "/usr/local/share:/usr/share");
++
++    env.insert("XDG_CONFIG_HOME", runtime.absoluteFilePath("config"));
++    env.insert("XDG_CACHE_HOME", runtime.absoluteFilePath("cache"));
++    env.insert("XDG_DATA_HOME", runtime.absoluteFilePath("data"));
++    env.insert("XDG_STATE_HOME", runtime.absoluteFilePath("state"));
++    const auto temp = runtime.absoluteFilePath("tmp");
++    env.insert("TMPDIR", temp);
++    env.insert("TEMP", temp);
++    env.insert("TMP", temp);
++    env.insert("MESA_SHADER_CACHE_DIR", runtime.absoluteFilePath("cache"));
++#else
++    Q_UNUSED(env);
++    Q_UNUSED(instance);
++#endif
++}
++
++inline bool prepare(const QString &instance, QStringList &args)
++{
++#ifdef Q_OS_LINUX
++    const QDir runtime = root(instance);
++    for (const auto &path : { "home", "tmp", "config", "cache", "data", "state" }) {
++        if (!runtime.mkpath(QString::fromLatin1(path)))
++            return false;
++    }
++    const auto appendDefault = [&args, &runtime](const QString &property, const QString &name) {
++        const auto prefix = "-D" + property;
++        for (const auto &arg : std::as_const(args)) {
++            if (arg == prefix || arg.startsWith(prefix + '='))
++                return;
++        }
++        args.prepend(prefix + '=' + runtime.absoluteFilePath(name));
++    };
++    appendDefault("user.home", "home");
++    appendDefault("java.io.tmpdir", "tmp");
++#else
++    Q_UNUSED(instance);
++    Q_UNUSED(args);
++#endif
++    return true;
++}
++
++}
+diff --git a/launcher/minecraft/MinecraftInstance.cpp b/launcher/minecraft/MinecraftInstance.cpp
+index adb94ac47..0e6813de2 100644
+--- a/launcher/minecraft/MinecraftInstance.cpp
++++ b/launcher/minecraft/MinecraftInstance.cpp
+@@ -36,6 +36,7 @@
+  */
+ 
+ #include "MinecraftInstance.h"
++#include "GameRuntimePaths.h"
+ #include "Application.h"
+ #include "BuildConfig.h"
+ #include "Json.h"
+@@ -696,6 +697,7 @@ QProcessEnvironment MinecraftInstance::createEnvironment()
+ {
+     // prepare the process environment
+     QProcessEnvironment env = CleanEnviroment();
++    GameRuntimePaths::setDefaults(env, instanceRoot());
+ 
+     // export some infos
+     auto variables = getVariables();
+diff --git a/launcher/minecraft/launch/LauncherPartLaunch.cpp b/launcher/minecraft/launch/LauncherPartLaunch.cpp
+index 088c0c9e0..0b73d0bf4 100644
+--- a/launcher/minecraft/launch/LauncherPartLaunch.cpp
++++ b/launcher/minecraft/launch/LauncherPartLaunch.cpp
+@@ -34,6 +34,7 @@
+  */
+ 
+ #include "LauncherPartLaunch.h"
++#include "minecraft/GameRuntimePaths.h"
+ 
+ #include <QRegularExpression>
+ #include <QStandardPaths>
+@@ -94,6 +95,12 @@ void LauncherPartLaunch::executeTask()
+ 
+     m_launchScript = instance->createLaunchScript(m_session, m_targetToJoin);
+     QStringList args = instance->javaArguments(m_session);
++    if (!GameRuntimePaths::prepare(instance->instanceRoot(), args)) {
++        const auto reason = tr("Could not create Minecraft's runtime directories in %1.").arg(instance->instanceRoot());
++        emit logLine(reason, MessageLevel::Fatal);
++        emitFailed(reason);
++        return;
++    }
+     QString allArgs = args.join(" ");
+     emit logLine("Java arguments:\n  " + m_parent->censorPrivateInfo(allArgs) + "\n", MessageLevel::Launcher);
+ 
+diff --git a/launcher/modplatform/technic/SolderPackInstallTask.cpp b/launcher/modplatform/technic/SolderPackInstallTask.cpp
+index e7f4b7a55..dbc0fe806 100644
+--- a/launcher/modplatform/technic/SolderPackInstallTask.cpp
++++ b/launcher/modplatform/technic/SolderPackInstallTask.cpp
+@@ -34,6 +34,8 @@
+  */
+ 
+ #include "SolderPackInstallTask.h"
++#include "Application.h"
++#include "LauncherPaths.h"
+ 
+ #include <FileSystem.h>
+ #include <Json.h>
+@@ -50,6 +52,7 @@ Technic::SolderPackInstallTask::SolderPackInstallTask(QNetworkAccessManager* net
+                                                       const QString& pack,
+                                                       const QString& version,
+                                                       const QString& minecraftVersion)
++    : m_outputDir(QDir(LauncherPaths::temporaryDirectory(APPLICATION->dataRoot())).absoluteFilePath("technic-XXXXXX"))
+ {
+     m_solderUrl = solderUrl;
+     m_pack = pack;
+@@ -68,6 +71,10 @@ bool Technic::SolderPackInstallTask::abort()
+ 
+ void Technic::SolderPackInstallTask::executeTask()
+ {
++    if (!m_outputDir.isValid()) {
++        emitFailed(tr("Could not create the Technic modpack staging directory."));
++        return;
++    }
+     setStatus(tr("Resolving modpack files"));
+ 
+     m_filesNetJob.reset(new NetJob(tr("Resolving modpack files"), m_network));
+diff --git a/launcher/ui/pages/modplatform/import_ftb/ImportFTBPage.cpp b/launcher/ui/pages/modplatform/import_ftb/ImportFTBPage.cpp
+index 9a2b31768..02c055397 100644
+--- a/launcher/ui/pages/modplatform/import_ftb/ImportFTBPage.cpp
++++ b/launcher/ui/pages/modplatform/import_ftb/ImportFTBPage.cpp
+@@ -23,6 +23,8 @@
+ #include <QFileDialog>
+ #include <QFileInfo>
+ #include <QTemporaryFile>
++#include "Application.h"
++#include "LauncherPaths.h"
+ #include <QWidget>
+ #include "FileSystem.h"
+ #include "ListModel.h"
+@@ -100,7 +102,10 @@ QString saveIconToTempFile(const QIcon& icon)
+         return QString();
+     }
+ 
+-    QTemporaryFile tempFile(QDir::tempPath() + "/iconXXXXXX.png");
++    const auto tempDirectory = LauncherPaths::temporaryDirectory(APPLICATION->dataRoot());
++    if (tempDirectory.isEmpty())
++        return {};
++    QTemporaryFile tempFile(QDir(tempDirectory).absoluteFilePath("iconXXXXXX.png"));
+     tempFile.setAutoRemove(false);
+     if (!tempFile.open()) {
+         return QString();
+diff --git a/launcher/updater/PrismExternalUpdater.cpp b/launcher/updater/PrismExternalUpdater.cpp
+index 9e7ef713d..a782e5df4 100644
+--- a/launcher/updater/PrismExternalUpdater.cpp
++++ b/launcher/updater/PrismExternalUpdater.cpp
+@@ -366,7 +366,8 @@ void PrismExternalUpdater::performUpdate(const QString& versionTag) const
+     proc.setArguments(args);
+     auto result = proc.startDetached();
+     if (!result) {
+-        qDebug() << "Failed to start updater:" << proc.error() << proc.errorString();
++        QMessageBox::warning(priv->parent, tr("Update Failed"), tr("Could not start the updater: %1").arg(proc.errorString()));
++        return;
+     }
+     QCoreApplication::exit();
+ }
+diff --git a/launcher/updater/prismupdater/AppImageUpdateFile.h b/launcher/updater/prismupdater/AppImageUpdateFile.h
+new file mode 100644
+index 000000000..99761993f
+--- /dev/null
++++ b/launcher/updater/prismupdater/AppImageUpdateFile.h
+@@ -0,0 +1,32 @@
++// SPDX-License-Identifier: GPL-3.0-only
++#pragma once
++
++#include <QCryptographicHash>
++#include <QFile>
++#include <QFileInfo>
++#include <QSaveFile>
++
++inline bool installVerifiedAppImage(const QString &download, const QString &destination, qint64 size, const QByteArray &sha256)
++{
++    QFile input(download);
++    const QFileInfo current(destination);
++    if (!current.isFile() || !current.isExecutable() || !input.open(QIODevice::ReadOnly) || input.size() != size)
++        return false;
++
++    QSaveFile replacement(current.canonicalFilePath());
++    if (!replacement.open(QIODevice::WriteOnly) || !replacement.setPermissions(current.permissions()))
++        return false;
++
++    QCryptographicHash digest(QCryptographicHash::Sha256);
++    // Only publish the new file if the exact bytes written match the release digest.
++    char chunk[64 * 1024];
++    qint64 total = 0;
++    while (total < size) {
++        const auto count = input.read(chunk, qMin<qint64>(sizeof(chunk), size - total));
++        if (count <= 0 || replacement.write(chunk, count) != count)
++            return false;
++        digest.addData(QByteArrayView(chunk, count));
++        total += count;
++    }
++    return input.atEnd() && digest.result() == sha256 && replacement.commit();
++}
+diff --git a/launcher/updater/prismupdater/GitHubRelease.h b/launcher/updater/prismupdater/GitHubRelease.h
+index 798c6b7ae..c9129906f 100644
+--- a/launcher/updater/prismupdater/GitHubRelease.h
++++ b/launcher/updater/prismupdater/GitHubRelease.h
+@@ -38,8 +38,9 @@ struct GitHubReleaseAsset {
+     QDateTime created_at;
+     QDateTime updated_at;
+     QString browser_download_url;
++    QString digest;
+ 
+-    bool isValid() { return id > 0; }
++    bool isValid() const { return id > 0; }
+ };
+ 
+ struct GitHubRelease {
+diff --git a/launcher/updater/prismupdater/PrismUpdater.cpp b/launcher/updater/prismupdater/PrismUpdater.cpp
+index dab7c02b3..b7d72edde 100644
+--- a/launcher/updater/prismupdater/PrismUpdater.cpp
++++ b/launcher/updater/prismupdater/PrismUpdater.cpp
+@@ -33,6 +33,8 @@
+ #include <QCommandLineParser>
+ #include <QFileInfo>
+ #include <QMessageBox>
++#include <QLockFile>
++#include <QTemporaryDir>
+ #include <QNetworkProxy>
+ #include <QNetworkReply>
+ #include <QNetworkRequest>
+@@ -46,8 +48,10 @@
+ namespace fs = std::filesystem;
+ 
+ #include "DesktopServices.h"
++#include "LauncherPaths.h"
+ 
+ #include "updater/prismupdater/UpdaterDialogs.h"
++#include "AppImageUpdateFile.h"
+ 
+ #include "FileSystem.h"
+ #include "Json.h"
+@@ -157,8 +161,7 @@ PrismUpdaterApp::PrismUpdaterApp(int& argc, char** argv) : QApplication(argc, ar
+         }
+ #endif
+     } else {
+-        QDir foo(FS::PathCombine(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation), ".."));
+-        m_dataPath = foo.absolutePath();
++        m_dataPath = LauncherPaths::defaultDataRoot();
+ 
+ #ifndef Q_OS_MACOS
+         if (auto portableUserData = FS::PathCombine(m_rootPath, "UserData"); QDir(portableUserData).exists()) {
+@@ -171,6 +174,8 @@ PrismUpdaterApp::PrismUpdaterApp(int& argc, char** argv) : QApplication(argc, ar
+ #endif
+     }
+ 
++    m_dataPath = QDir(m_dataPath).absolutePath();
++
+     {  // network
+         m_network = std::make_unique<QNetworkAccessManager>();
+         qDebug() << "Detecting proxy settings...";
+@@ -182,7 +187,7 @@ PrismUpdaterApp::PrismUpdaterApp(int& argc, char** argv) : QApplication(argc, ar
+     showFatalErrorMessage(tr("MacOS Not Supported"), tr("The updater does not support installations on MacOS"));
+ #endif
+ 
+-    if (binPath.startsWith("/tmp/.mount_")) {
++    if (qEnvironmentVariableIsSet("APPIMAGE") || binPath.startsWith("/tmp/.mount_")) {
+         m_isAppimage = true;
+         m_appimagePath = QProcessEnvironment::systemEnvironment().value(QStringLiteral("APPIMAGE"));
+         if (m_appimagePath.isEmpty()) {
+@@ -209,6 +214,10 @@ PrismUpdaterApp::PrismUpdaterApp(int& argc, char** argv) : QApplication(argc, ar
+         prism_update_url = BuildConfig.UPDATER_GITHUB_REPO;
+ 
+     m_prismRepoUrl = QUrl::fromUserInput(prism_update_url);
++    if (m_isAppimage && m_prismRepoUrl != QUrl(BuildConfig.UPDATER_GITHUB_REPO)) {
++        showFatalErrorMessage(tr("Invalid Update Source"), tr("This AppImage updates from its own release repository."));
++        return;
++    }
+ 
+     m_checkOnly = parser.isSet("check-only");
+     m_forceUpdate = parser.isSet("force");
+@@ -338,13 +347,6 @@ void PrismUpdaterApp::run()
+                                                                         "supported when running the flatpak version of Prism Launcher."));
+         return;
+     }
+-    if (m_isAppimage) {
+-        bool result = true;
+-        if (need_update)
+-            result = callAppImageUpdate();
+-        return exit(result ? 0 : 1);
+-    }
+-
+     if (need_update || m_forceUpdate || !m_userSelectedVersion.isEmpty()) {
+         GitHubRelease update_release = latest;
+         if (!m_userSelectedVersion.isEmpty()) {
+@@ -603,6 +605,10 @@ GitHubReleaseAsset PrismUpdaterApp::selectAsset(const QList<GitHubReleaseAsset>&
+ 
+ void PrismUpdaterApp::performUpdate(const GitHubRelease& release)
+ {
++    if (m_isAppimage) {
++        applyAppImageUpdate(release);
++        return;
++    }
+     m_install_release = release;
+     qDebug() << "Updating to" << release.tag_name;
+     auto valid_assets = validReleaseArtifacts(release);
+@@ -637,7 +643,9 @@ void PrismUpdaterApp::performUpdate(const GitHubRelease& release)
+ 
+ QFileInfo PrismUpdaterApp::downloadAsset(const GitHubReleaseAsset& asset)
+ {
+-    auto temp_dir = QDir::tempPath();
++    const auto temp_dir = LauncherPaths::temporaryDirectory(m_dataPath);
++    if (temp_dir.isEmpty())
++        return {};
+     auto file_url = QUrl(asset.browser_download_url);
+     auto out_file_path = FS::PathCombine(temp_dir, file_url.fileName());
+ 
+@@ -655,17 +663,48 @@ QFileInfo PrismUpdaterApp::downloadAsset(const GitHubReleaseAsset& asset)
+     return out_file;
+ }
+ 
+-bool PrismUpdaterApp::callAppImageUpdate()
++void PrismUpdaterApp::applyAppImageUpdate(const GitHubRelease &release)
+ {
+-    auto appimage_path = QProcessEnvironment::systemEnvironment().value(QStringLiteral("APPIMAGE"));
+-    QProcess proc = QProcess();
+-    qDebug() << "Calling: AppImageUpdate" << appimage_path;
+-    proc.setProgram(FS::PathCombine(m_rootPath, "bin", "AppImageUpdate.AppImage"));
+-    proc.setArguments({ appimage_path });
+-    auto result = proc.startDetached();
+-    if (!result)
+-        qDebug() << "Failed to start AppImageUpdate reason:" << proc.errorString();
+-    return result;
++    const auto title = tr("AppImage Update Failed");
++    const auto updates = QDir(m_dataPath).absoluteFilePath("updates");
++    if (!QDir().mkpath(updates))
++        return showFatalErrorMessage(title, tr("Could not create the update staging directory."));
++    QLockFile lock(QDir(updates).absoluteFilePath("appimage.lock"));
++    if (!lock.tryLock())
++        return showFatalErrorMessage(title, tr("Another update is in progress."));
++
++    const auto asset = verifiedAppImageAsset(release);
++    if (!asset.isValid())
++        return showFatalErrorMessage(title, tr("The release does not have a verifiable fork AppImage."));
++
++    QTemporaryDir work(QDir(updates).absoluteFilePath("appimage-XXXXXX"));
++    if (!work.isValid())
++        return showFatalErrorMessage(title, work.errorString());
++
++    const auto path = QDir(work.path()).absoluteFilePath(asset.name);
++    auto download = Net::Download::makeFile(QUrl(asset.browser_download_url), path);
++    download->setNetwork(m_network.get());
++    ProgressDialog progress;
++    if (!progress.execWithTask(download.get()))
++        return showFatalErrorMessage(title, tr("The update could not be downloaded."));
++    if (!installVerifiedAppImage(path, m_appimagePath, asset.size, QByteArray::fromHex(asset.digest.mid(7).toLatin1())))
++        return showFatalErrorMessage(title, tr("Verification or replacement failed. The installed AppImage was kept."));
++
++    QMessageBox::information(nullptr, tr("Update Succeeded"), tr("Restart the launcher to use the new AppImage."));
++}
++
++GitHubReleaseAsset PrismUpdaterApp::verifiedAppImageAsset(const GitHubRelease &release) const
++{
++    const QString name = QStringLiteral("FreesmLauncher-Linux-x86_64.AppImage");
++    static const QRegularExpression checksum(QStringLiteral("^sha256:[0-9a-f]{64}$"));
++    const auto url = QUrl(BuildConfig.UPDATER_GITHUB_REPO + "/releases/download/" + release.tag_name + "/" + name);
++    if (!release.draft && !release.prerelease) {
++        for (const auto &asset : release.assets) {
++            if (asset.name == name && asset.size > 0 && QUrl(asset.browser_download_url) == url && checksum.match(asset.digest).hasMatch())
++                return asset;
++        }
++    }
++    return {};
+ }
+ 
+ std::tuple<QDateTime, QString, QString, QString, QString> read_lock_File(const QString& path)
+@@ -1041,6 +1080,7 @@ int PrismUpdaterApp::parseReleasePage(const QByteArray* response)
+                 asset.created_at = QDateTime::fromString(Json::requireString(asset_obj, "created_at"), Qt::ISODate);
+                 asset.updated_at = QDateTime::fromString(Json::requireString(asset_obj, "updated_at"), Qt::ISODate);
+                 asset.browser_download_url = Json::requireString(asset_obj, "browser_download_url");
++                asset.digest = asset_obj["digest"].toString();
+                 release.assets.append(asset);
+             }
+             m_releases.append(release);
+@@ -1048,7 +1088,7 @@ int PrismUpdaterApp::parseReleasePage(const QByteArray* response)
+         }
+     } catch (Json::JsonException& e) {
+         auto err_msg =
+-            QString("Failed to parse releases from github: %1\n%2").arg(e.what()).arg(QString::fromStdString(response->toStdString()));
++            QString("Failed to parse GitHub releases: %1").arg(e.what());
+         fail(err_msg);
+     }
+     return num_releases;
+@@ -1062,6 +1102,8 @@ GitHubRelease PrismUpdaterApp::getLatestRelease()
+             continue;
+         if (release.prerelease && !m_allowPreRelease)
+             continue;
++        if (m_isAppimage && !verifiedAppImageAsset(release).isValid())
++            continue;
+         if (!latest.isValid() || versionLess(latest.version, release.version)) {
+             latest = release;
+         }
+diff --git a/launcher/updater/prismupdater/PrismUpdater.h b/launcher/updater/prismupdater/PrismUpdater.h
+index fc69cfd89..6fe03cee6 100644
+--- a/launcher/updater/prismupdater/PrismUpdater.h
++++ b/launcher/updater/prismupdater/PrismUpdater.h
+@@ -82,7 +82,8 @@ class PrismUpdaterApp : public QApplication {
+     std::optional<QDir> unpackArchive(QFileInfo file);
+ 
+     QFileInfo downloadAsset(const GitHubReleaseAsset& asset);
+-    bool callAppImageUpdate();
++    void applyAppImageUpdate(const GitHubRelease &release);
++    GitHubReleaseAsset verifiedAppImageAsset(const GitHubRelease &release) const;
+ 
+     void moveAndFinishUpdate(QDir target);
+ 
+diff --git a/program_info/CMakeLists.txt b/program_info/CMakeLists.txt
+index d67be7e49..fd689a611 100644
+--- a/program_info/CMakeLists.txt
++++ b/program_info/CMakeLists.txt
+@@ -9,10 +9,10 @@ if(UNIX)
+ endif()
+ 
+ set(Launcher_CommonName "FreesmLauncher")
+-set(Launcher_DisplayName "Freesm Launcher")
++set(Launcher_DisplayName "Freesm Launcher (Unofficial)")
+ set(Launcher_AppID "org.freesmlauncher.FreesmLauncher")
+ set(Launcher_Domain "freesmlauncher.org")
+-set(Launcher_Git "https://github.com/FreesmTeam/FreesmLauncher")
++set(Launcher_Git "https://github.com/GraderGamer2/Freesm-without-launcher-logging")
+ 
+ set(Launcher_Name "${Launcher_CommonName}" PARENT_SCOPE)
+ set(Launcher_DisplayName "${Launcher_DisplayName}" PARENT_SCOPE)

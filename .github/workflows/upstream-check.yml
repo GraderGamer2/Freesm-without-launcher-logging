@@ -1,0 +1,33 @@
+name: Check official Freesm stable release
+
+on:
+  schedule:
+    - cron: '7,37 * * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [policy/baseline.json]
+
+concurrency:
+  group: freesm-upstream-check
+  cancel-in-progress: false
+
+permissions:
+  actions: write
+  contents: read
+  issues: read
+
+jobs:
+  check:
+    if: github.repository == 'GraderGamer2/Freesm-without-launcher-logging' && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Dispatch only an unprocessed stable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: python3 scripts/release.py check "$DEFAULT_BRANCH"

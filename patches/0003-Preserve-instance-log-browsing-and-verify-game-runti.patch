@@ -1,0 +1,894 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Mon, 30 Nov 2026 08:16:08 +0700
+Subject: [PATCH 3/3] Preserve instance log browsing and verify game runtime
+ paths
+
+---
+ launcher/Application.cpp                      |   4 -
+ launcher/FreesmDataMigration.cpp              |   3 +-
+ launcher/MessageLevel.cpp                     |  16 --
+ launcher/MessageLevel.h                       |   3 -
+ launcher/launch/steps/PreLaunchCommand.cpp    |   7 +
+ launcher/minecraft/GameRuntimePaths.h         |  14 +-
+ launcher/settings/INIFile.cpp                 |   8 +
+ launcher/ui/pages/instance/OtherLogsPage.cpp  | 139 ++----------------
+ launcher/ui/pages/instance/OtherLogsPage.h    |   6 +-
+ launcher/ui/pages/instance/OtherLogsPage.ui   |  10 --
+ launcher/ui/themes/CustomTheme.cpp            |   8 -
+ launcher/ui/themes/ThemeManager.cpp           |  33 +----
+ launcher/ui/themes/ThemeManager.h             |   3 -
+ .../updater/prismupdater/PrismUpdater.cpp     |  19 +--
+ tests/CMakeLists.txt                          |   8 +-
+ tests/ForkRuntime.java                        |  20 +++
+ tests/ForkRuntime_test.cpp                    |  82 +++++++++++
+ 17 files changed, 168 insertions(+), 215 deletions(-)
+ create mode 100644 tests/ForkRuntime.java
+ create mode 100644 tests/ForkRuntime_test.cpp
+
+diff --git a/launcher/Application.cpp b/launcher/Application.cpp
+index e51ddc695..e2623bbb1 100644
+--- a/launcher/Application.cpp
++++ b/launcher/Application.cpp
+@@ -553,10 +553,6 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
+         m_settings->registerSetting("ConsoleMaxLines", 100000);
+         m_settings->registerSetting("ConsoleOverflowStop", true);
+ 
+-        logModel->setMaxLines(getConsoleMaxLines(settings()));
+-        logModel->setStopOnOverflow(shouldStopOnConsoleOverflow(settings()));
+-        logModel->setOverflowMessage(tr("Cannot display this log since the log length surpassed %1 lines.").arg(logModel->getMaxLines()));
+-
+         // Folders
+         m_settings->registerSetting("InstanceDir", "instances");
+         m_settings->registerSetting({ "CentralModsDir", "ModsDir" }, "mods");
+diff --git a/launcher/FreesmDataMigration.cpp b/launcher/FreesmDataMigration.cpp
+index 211da0a93..2e5f0fc9a 100644
+--- a/launcher/FreesmDataMigration.cpp
++++ b/launcher/FreesmDataMigration.cpp
+@@ -31,8 +31,9 @@ QString errorText(const char *message)
+     return QCoreApplication::translate("FreesmDataMigration", message);
+ }
+ 
+-bool usableConfig(const QFileInfo &file)
++bool usableConfig(const QString &path)
+ {
++    const QFileInfo file(path);
+     return file.isFile() && file.isReadable() && !file.isSymLink();
+ }
+ 
+diff --git a/launcher/MessageLevel.cpp b/launcher/MessageLevel.cpp
+index 15eead004..267d7aa09 100644
+--- a/launcher/MessageLevel.cpp
++++ b/launcher/MessageLevel.cpp
+@@ -37,19 +37,3 @@ MessageLevel MessageLevel::takeFromLine(QString& line)
+     }
+     return MessageLevel::Unknown;
+ }
+-
+-/* Get message level from a line from the launcher log. Line is modified if it was successful. */
+-MessageLevel MessageLevel::takeFromLauncherLine(QString& line)
+-{
+-    // Level prefix
+-    int startMark = 0;
+-    while (startMark < line.size() && (line[startMark].isDigit() || line[startMark].isSpace() || line[startMark] == '.'))
+-        ++startMark;
+-    int endmark = line.indexOf(":");
+-    if (startMark < line.size() && endmark != -1) {
+-        auto level = MessageLevel::fromName(line.left(endmark).mid(startMark));
+-        line = line.mid(endmark + 2);
+-        return level;
+-    }
+-    return MessageLevel::Unknown;
+-}
+diff --git a/launcher/MessageLevel.h b/launcher/MessageLevel.h
+index 3f1ddf98d..fe9b9d462 100644
+--- a/launcher/MessageLevel.h
++++ b/launcher/MessageLevel.h
+@@ -34,9 +34,6 @@ struct MessageLevel {
+     /* Get message level from a line. Line is modified if it was successful. */
+     static MessageLevel takeFromLine(QString& line);
+ 
+-    /* Get message level from a line from the launcher log. Line is modified if it was successful. */
+-    static MessageLevel takeFromLauncherLine(QString& line);
+-
+    private:
+     Enum m_type;
+ };
+diff --git a/launcher/launch/steps/PreLaunchCommand.cpp b/launcher/launch/steps/PreLaunchCommand.cpp
+index 7e843ca3f..27a0fe176 100644
+--- a/launcher/launch/steps/PreLaunchCommand.cpp
++++ b/launcher/launch/steps/PreLaunchCommand.cpp
+@@ -35,6 +35,7 @@
+ 
+ #include "PreLaunchCommand.h"
+ #include <launch/LaunchTask.h>
++#include "minecraft/GameRuntimePaths.h"
+ 
+ PreLaunchCommand::PreLaunchCommand(LaunchTask* parent) : LaunchStep(parent)
+ {
+@@ -47,6 +48,12 @@ PreLaunchCommand::PreLaunchCommand(LaunchTask* parent) : LaunchStep(parent)
+ 
+ void PreLaunchCommand::executeTask()
+ {
++    if (!GameRuntimePaths::ensureDirectories(m_parent->instance()->instanceRoot())) {
++        const auto reason = tr("Could not create the instance runtime directories.");
++        emit logLine(reason, MessageLevel::Fatal);
++        emitFailed(reason);
++        return;
++    }
+     auto cmd = m_parent->substituteVariables(m_command);
+     emit logLine(tr("Running Pre-Launch command: %1").arg(cmd), MessageLevel::Launcher);
+     auto args = QProcess::splitCommand(cmd);
+diff --git a/launcher/minecraft/GameRuntimePaths.h b/launcher/minecraft/GameRuntimePaths.h
+index 9ebcb5be5..04df9b4ca 100644
+--- a/launcher/minecraft/GameRuntimePaths.h
++++ b/launcher/minecraft/GameRuntimePaths.h
+@@ -42,7 +42,7 @@ inline void setDefaults(QProcessEnvironment &env, const QString &instance)
+ #endif
+ }
+ 
+-inline bool prepare(const QString &instance, QStringList &args)
++inline bool ensureDirectories(const QString &instance)
+ {
+ #ifdef Q_OS_LINUX
+     const QDir runtime = root(instance);
+@@ -50,6 +50,18 @@ inline bool prepare(const QString &instance, QStringList &args)
+         if (!runtime.mkpath(QString::fromLatin1(path)))
+             return false;
+     }
++#else
++    Q_UNUSED(instance);
++#endif
++    return true;
++}
++
++inline bool prepare(const QString &instance, QStringList &args)
++{
++#ifdef Q_OS_LINUX
++    if (!ensureDirectories(instance))
++        return false;
++    const QDir runtime = root(instance);
+     const auto appendDefault = [&args, &runtime](const QString &property, const QString &name) {
+         const auto prefix = "-D" + property;
+         for (const auto &arg : std::as_const(args)) {
+diff --git a/launcher/settings/INIFile.cpp b/launcher/settings/INIFile.cpp
+index a1d1c01d9..6e75f2285 100644
+--- a/launcher/settings/INIFile.cpp
++++ b/launcher/settings/INIFile.cpp
+@@ -43,6 +43,8 @@
+ #include <QFile>
+ #include <QStringList>
+ #include <QTemporaryFile>
++#include "Application.h"
++#include "LauncherPaths.h"
+ #include <QTextStream>
+ 
+ #include <QSettings>
+@@ -225,6 +227,12 @@ bool INIFile::loadFile(QString fileName)
+ bool INIFile::loadFile(QByteArray data)
+ {
+     QTemporaryFile file;
++    if (const auto app = APPLICATION_DYN) {
++        const auto directory = LauncherPaths::temporaryDirectory(app->dataRoot());
++        if (directory.isEmpty())
++            return false;
++        file.setFileTemplate(QDir(directory).absoluteFilePath("ini-XXXXXX"));
++    }
+     if (!file.open())
+         return false;
+     file.write(data);
+diff --git a/launcher/ui/pages/instance/OtherLogsPage.cpp b/launcher/ui/pages/instance/OtherLogsPage.cpp
+index b9f943777..fa44b4f8e 100644
+--- a/launcher/ui/pages/instance/OtherLogsPage.cpp
++++ b/launcher/ui/pages/instance/OtherLogsPage.cpp
+@@ -56,19 +56,13 @@ OtherLogsPage::OtherLogsPage(QString id, QString displayName, QString helpPage,
+     , m_displayName(displayName)
+     , m_helpPage(helpPage)
+     , ui(new Ui::OtherLogsPage)
+-    , m_instance(instance)
+-    , m_basePath(instance ? instance->gameRoot() : APPLICATION->dataRoot())
+-    , m_logSearchPaths(instance ? instance->getLogFileSearchPaths() : QStringList{ "logs" })
++    , m_basePath(instance->gameRoot())
++    , m_logSearchPaths(instance->getLogFileSearchPaths())
+ {
+     ui->setupUi(this);
+ 
+     m_proxy = new LogFormatProxyModel(this);
+-    if (m_instance) {
+-        m_model = new LogModel(this);
+-        ui->trackLogCheckbox->hide();
+-    } else {
+-        m_model = APPLICATION->logModel.get();
+-    }
++    m_model = new LogModel(this);
+ 
+     // set up fonts in the log proxy
+     {
+@@ -83,13 +77,9 @@ OtherLogsPage::OtherLogsPage(QString id, QString displayName, QString helpPage,
+ 
+     ui->text->setModel(m_proxy);
+ 
+-    if (m_instance) {
+-        m_model->setMaxLines(getConsoleMaxLines(m_instance->settings()));
+-        m_model->setStopOnOverflow(shouldStopOnConsoleOverflow(m_instance->settings()));
+-        m_model->setOverflowMessage(tr("Cannot display this log since the log length surpassed %1 lines.").arg(m_model->getMaxLines()));
+-    } else {
+-        modelStateToUI();
+-    }
++    m_model->setMaxLines(getConsoleMaxLines(instance->settings()));
++    m_model->setStopOnOverflow(shouldStopOnConsoleOverflow(instance->settings()));
++    m_model->setOverflowMessage(tr("Cannot display this log since the log length surpassed %1 lines.").arg(m_model->getMaxLines()));
+     m_proxy->setSourceModel(m_model);
+ 
+     connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, &OtherLogsPage::populateSelectLogBox);
+@@ -111,39 +101,6 @@ OtherLogsPage::~OtherLogsPage()
+     delete ui;
+ }
+ 
+-void OtherLogsPage::modelStateToUI()
+-{
+-    if (m_model->wrapLines()) {
+-        ui->text->setWordWrap(true);
+-        ui->wrapCheckbox->setCheckState(Qt::Checked);
+-    } else {
+-        ui->text->setWordWrap(false);
+-        ui->wrapCheckbox->setCheckState(Qt::Unchecked);
+-    }
+-    if (m_model->colorLines()) {
+-        ui->text->setColorLines(true);
+-        ui->colorCheckbox->setCheckState(Qt::Checked);
+-    } else {
+-        ui->text->setColorLines(false);
+-        ui->colorCheckbox->setCheckState(Qt::Unchecked);
+-    }
+-    if (m_model->suspended()) {
+-        ui->trackLogCheckbox->setCheckState(Qt::Unchecked);
+-    } else {
+-        ui->trackLogCheckbox->setCheckState(Qt::Checked);
+-    }
+-}
+-
+-void OtherLogsPage::UIToModelState()
+-{
+-    if (!m_model) {
+-        return;
+-    }
+-    m_model->setLineWrap(ui->wrapCheckbox->checkState() == Qt::Checked);
+-    m_model->setColorLines(ui->colorCheckbox->checkState() == Qt::Checked);
+-    m_model->suspend(ui->trackLogCheckbox->checkState() != Qt::Checked);
+-}
+-
+ void OtherLogsPage::retranslate()
+ {
+     ui->retranslateUi(this);
+@@ -181,8 +138,6 @@ void OtherLogsPage::populateSelectLogBox()
+ 
+     ui->selectLogBox->blockSignals(true);
+     ui->selectLogBox->clear();
+-    if (!m_instance)
+-        ui->selectLogBox->addItem(tr("Current logs"));
+     ui->selectLogBox->addItems(getPaths());
+     ui->selectLogBox->blockSignals(false);
+ 
+@@ -198,9 +153,6 @@ void OtherLogsPage::populateSelectLogBox()
+         } else {
+             setControlsEnabled(false);
+         }
+-    } else if (!m_instance) {
+-        ui->selectLogBox->setCurrentIndex(0);
+-        setControlsEnabled(true);
+     }
+ 
+     on_selectLogBox_currentIndexChanged(ui->selectLogBox->currentIndex());
+@@ -209,11 +161,11 @@ void OtherLogsPage::populateSelectLogBox()
+ void OtherLogsPage::on_selectLogBox_currentIndexChanged(const int index)
+ {
+     QString file;
+-    if (index > 0 || (index == 0 && m_instance)) {
++    if (index >= 0) {
+         file = ui->selectLogBox->itemText(index);
+     }
+ 
+-    if ((index != 0 || m_instance) && (file.isEmpty() || !QFile::exists(FS::PathCombine(m_basePath, file)))) {
++    if (file.isEmpty() || !QFile::exists(FS::PathCombine(m_basePath, file))) {
+         m_currentFile = QString();
+         ui->text->clear();
+         setControlsEnabled(false);
+@@ -226,30 +178,13 @@ void OtherLogsPage::on_selectLogBox_currentIndexChanged(const int index)
+ 
+ void OtherLogsPage::on_btnReload_clicked()
+ {
+-    if (!m_instance && m_currentFile.isEmpty()) {
+-        if (!m_model)
+-            return;
+-        m_model->clear();
+-        if (m_container)
+-            m_container->refreshContainer();
+-    } else {
+-        reload();
+-    }
++    reload();
+ }
+ 
+ void OtherLogsPage::reload()
+ {
+     if (m_currentFile.isEmpty()) {
+-        if (m_instance) {
+-            setControlsEnabled(false);
+-        } else {
+-            m_model = APPLICATION->logModel.get();
+-            m_proxy->setSourceModel(m_model);
+-            ui->text->setModel(m_proxy);
+-            ui->text->scrollToBottom();
+-            UIToModelState();
+-            setControlsEnabled(true);
+-        }
++        setControlsEnabled(false);
+         return;
+     }
+ 
+@@ -286,15 +221,7 @@ void OtherLogsPage::reload()
+             if (line.isEmpty()) {
+                 return false;
+             }
+-            MessageLevel level = MessageLevel::Unknown;
+-
+-            QString lineTemp = line;  // don't edit out the time and level for clarity
+-            if (!m_instance) {
+-                level = MessageLevel::takeFromLauncherLine(lineTemp);
+-            } else {
+-                level = LogParser::guessLevel(line, last);
+-            }
+-
++            const auto level = LogParser::guessLevel(line, last);
+             last = level;
+             m_model->append(level, line);
+             return m_model->isOverFlow();
+@@ -303,12 +230,6 @@ void OtherLogsPage::reload()
+         // Try to determine a level for each line
+         ui->text->clear();
+         ui->text->setModel(nullptr);
+-        if (!m_instance) {
+-            m_model = new LogModel(this);
+-            m_model->setMaxLines(getConsoleMaxLines(APPLICATION->settings()));
+-            m_model->setStopOnOverflow(shouldStopOnConsoleOverflow(APPLICATION->settings()));
+-            m_model->setOverflowMessage(tr("Cannot display this log since the log length surpassed %1 lines.").arg(m_model->getMaxLines()));
+-        }
+         m_model->clear();
+         if (file.fileName().endsWith(".gz")) {
+             QString line;
+@@ -339,16 +260,8 @@ void OtherLogsPage::reload()
+             }
+         }
+ 
+-        if (m_instance) {
+-            ui->text->setModel(m_proxy);
+-            ui->text->scrollToBottom();
+-        } else {
+-            m_proxy->setSourceModel(m_model);
+-            ui->text->setModel(m_proxy);
+-            ui->text->scrollToBottom();
+-            UIToModelState();
+-            setControlsEnabled(true);
+-        }
++        ui->text->setModel(m_proxy);
++        ui->text->scrollToBottom();
+     }
+ }
+ 
+@@ -368,13 +281,6 @@ void OtherLogsPage::on_btnBottom_clicked()
+     ui->text->scrollToBottom();
+ }
+ 
+-void OtherLogsPage::on_trackLogCheckbox_clicked(bool checked)
+-{
+-    if (!m_model)
+-        return;
+-    m_model->suspend(!checked);
+-}
+-
+ void OtherLogsPage::on_btnDelete_clicked()
+ {
+     if (m_currentFile.isEmpty()) {
+@@ -473,23 +379,8 @@ void OtherLogsPage::on_colorCheckbox_clicked(bool checked)
+ 
+ void OtherLogsPage::setControlsEnabled(const bool enabled)
+ {
+-    if (m_instance) {
+-        ui->btnDelete->setEnabled(enabled);
+-        ui->btnClean->setEnabled(enabled);
+-    } else if (!m_currentFile.isEmpty()) {
+-        ui->btnReload->setText(tr("&Reload"));
+-        ui->btnReload->setToolTip(tr("Reload the contents of the log from the disk"));
+-        ui->btnDelete->setEnabled(enabled);
+-        ui->btnClean->setEnabled(enabled);
+-        ui->trackLogCheckbox->setEnabled(false);
+-    } else {
+-        ui->btnReload->setText(tr("Clear"));
+-        ui->btnReload->setToolTip(tr("Clear the log"));
+-        ui->btnDelete->setEnabled(false);
+-        ui->btnClean->setEnabled(false);
+-        ui->trackLogCheckbox->setEnabled(enabled);
+-    }
+-
++    ui->btnDelete->setEnabled(enabled);
++    ui->btnClean->setEnabled(enabled);
+     ui->btnReload->setEnabled(enabled);
+     ui->btnCopy->setEnabled(enabled);
+     ui->btnPaste->setEnabled(enabled);
+diff --git a/launcher/ui/pages/instance/OtherLogsPage.h b/launcher/ui/pages/instance/OtherLogsPage.h
+index cd2fe6439..f5cb66c94 100644
+--- a/launcher/ui/pages/instance/OtherLogsPage.h
++++ b/launcher/ui/pages/instance/OtherLogsPage.h
+@@ -52,7 +52,7 @@ class OtherLogsPage : public QWidget, public BasePage {
+     Q_OBJECT
+ 
+    public:
+-    explicit OtherLogsPage(QString id, QString displayName, QString helpPage, BaseInstance* instance = nullptr, QWidget* parent = 0);
++    explicit OtherLogsPage(QString id, QString displayName, QString helpPage, BaseInstance* instance, QWidget* parent = nullptr);
+     ~OtherLogsPage();
+ 
+     QString id() const override { return m_id; }
+@@ -74,7 +74,6 @@ class OtherLogsPage : public QWidget, public BasePage {
+     void on_btnClean_clicked();
+     void on_btnBottom_clicked();
+ 
+-    void on_trackLogCheckbox_clicked(bool checked);
+     void on_wrapCheckbox_clicked(bool checked);
+     void on_colorCheckbox_clicked(bool checked);
+ 
+@@ -85,8 +84,6 @@ class OtherLogsPage : public QWidget, public BasePage {
+ 
+    private:
+     void reload();
+-    void modelStateToUI();
+-    void UIToModelState();
+     void setControlsEnabled(bool enabled);
+ 
+     QStringList getPaths();
+@@ -97,7 +94,6 @@ class OtherLogsPage : public QWidget, public BasePage {
+     QString m_helpPage;
+ 
+     Ui::OtherLogsPage* ui;
+-    BaseInstance* m_instance;
+     /** Path to display log paths relative to. */
+     QString m_basePath;
+     QStringList m_logSearchPaths;
+diff --git a/launcher/ui/pages/instance/OtherLogsPage.ui b/launcher/ui/pages/instance/OtherLogsPage.ui
+index 4e539b2e0..5e9e10202 100644
+--- a/launcher/ui/pages/instance/OtherLogsPage.ui
++++ b/launcher/ui/pages/instance/OtherLogsPage.ui
+@@ -119,16 +119,6 @@
+      </item>
+      <item row="1" column="0" colspan="5">
+       <layout class="QHBoxLayout" name="horizontalLayout1">
+-       <item>
+-        <widget class="QCheckBox" name="trackLogCheckbox">
+-         <property name="text">
+-          <string>Keep updating</string>
+-         </property>
+-         <property name="checked">
+-          <bool>true</bool>
+-         </property>
+-        </widget>
+-       </item>
+        <item>
+         <widget class="QCheckBox" name="wrapCheckbox">
+          <property name="text">
+diff --git a/launcher/ui/themes/CustomTheme.cpp b/launcher/ui/themes/CustomTheme.cpp
+index c20366a7f..ea6c1c6e2 100644
+--- a/launcher/ui/themes/CustomTheme.cpp
++++ b/launcher/ui/themes/CustomTheme.cpp
+@@ -73,7 +73,6 @@ CustomTheme::CustomTheme(ITheme* baseTheme, QFileInfo& fileInfo, bool isManifest
+             if (!hasCustomLogColors)
+                 m_logColors = defaultLogColors(m_palette);
+         } else {
+-            themeDebugLog() << "Did not read theme json file correctly, not changing theme, keeping previous.";
+             m_logColors = defaultLogColors(m_palette);
+             return;
+         }
+@@ -89,15 +88,11 @@ CustomTheme::CustomTheme(ITheme* baseTheme, QFileInfo& fileInfo, bool isManifest
+                 return;
+             }
+         } else {
+-            themeDebugLog() << "No theme qss present.";
+         }
+     } else {
+         m_id = fileInfo.fileName();
+         m_name = fileInfo.baseName();
+         QString path = fileInfo.filePath();
+-        // themeDebugLog << "Theme ID: " << m_id;
+-        // themeDebugLog << "Theme Name: " << m_name;
+-        // themeDebugLog << "Theme Path: " << path;
+ 
+         if (!FS::ensureFilePathExists(path)) {
+             themeWarningLog().nospace() << m_name << ": Theme file path doesn't exist!";
+@@ -201,7 +196,6 @@ bool CustomTheme::read(const QString& path, bool& hasCustomLogColors)
+                     if (color.isValid()) {
+                         m_palette.setColor(role, color);
+                     } else {
+-                        themeDebugLog() << "Color value for" << colorName << "was not present.";
+                     }
+                 };
+ 
+@@ -237,7 +231,6 @@ bool CustomTheme::read(const QString& path, bool& hasCustomLogColors)
+                         else
+                             m_logColors.background[level] = color;
+                     } else {
+-                        themeDebugLog() << "Color value for" << colorName << "was not present.";
+                     }
+                 };
+ 
+@@ -260,7 +253,6 @@ bool CustomTheme::read(const QString& path, bool& hasCustomLogColors)
+             return false;
+         }
+     } else {
+-        themeDebugLog() << "No theme json present.";
+         return false;
+     }
+     return true;
+diff --git a/launcher/ui/themes/ThemeManager.cpp b/launcher/ui/themes/ThemeManager.cpp
+index 012197307..6b55651a2 100644
+--- a/launcher/ui/themes/ThemeManager.cpp
++++ b/launcher/ui/themes/ThemeManager.cpp
+@@ -43,10 +43,8 @@ ThemeManager::ThemeManager()
+     QIcon::setFallbackThemeName(QIcon::themeName());
+     QIcon::setThemeSearchPaths(QIcon::themeSearchPaths() << m_iconThemeFolder.path());
+ 
+-    themeDebugLog() << "Determining System Widget Theme...";
+     const auto& style = QApplication::style();
+     m_defaultStyle = style->objectName();
+-    themeDebugLog() << "System theme seems to be:" << m_defaultStyle;
+ 
+     m_defaultPalette = QApplication::palette();
+ 
+@@ -103,7 +101,6 @@ void ThemeManager::initializeIcons()
+ {
+     // TODO: icon themes and instance icons do not mesh well together. Rearrange and fix discrepancies!
+     // set icon theme search path!
+-    themeDebugLog() << "<> Initializing Icon Themes";
+ 
+     for (const QString& id : builtinIcons) {
+         IconTheme theme(id, QString(":/icons/%1").arg(id));
+@@ -113,12 +110,10 @@ void ThemeManager::initializeIcons()
+         }
+ 
+         addIconTheme(std::move(theme));
+-        themeDebugLog() << "Loaded Built-In Icon Theme" << id;
+     }
+ 
+     if (!m_iconThemeFolder.mkpath("."))
+         themeWarningLog() << "Couldn't create icon theme folder";
+-    themeDebugLog() << "Icon Theme Folder Path:" << m_iconThemeFolder.absolutePath();
+ 
+     QDirIterator directoryIterator(m_iconThemeFolder.path(), QDir::Dirs | QDir::NoDotAndDotDot);
+     while (directoryIterator.hasNext()) {
+@@ -128,24 +123,19 @@ void ThemeManager::initializeIcons()
+             continue;
+ 
+         addIconTheme(std::move(theme));
+-        themeDebugLog() << "Loaded Custom Icon Theme from" << dir.path();
+     }
+ 
+-    themeDebugLog() << "<> Icon themes initialized.";
+ }
+ 
+ void ThemeManager::initializeWidgets()
+ {
+-    themeDebugLog() << "<> Initializing Widget Themes";
+-    themeDebugLog() << "Loading Built-in Theme:" << addTheme(std::make_unique<SystemTheme>(m_defaultStyle, m_defaultPalette, true));
++    addTheme(std::make_unique<SystemTheme>(m_defaultStyle, m_defaultPalette, true));
+     auto darkThemeId = addTheme(std::make_unique<DarkTheme>());
+-    themeDebugLog() << "Loading Built-in Theme:" << darkThemeId;
+-    themeDebugLog() << "Loading Built-in Theme:" << addTheme(std::make_unique<BrightTheme>());
+-    themeDebugLog() << "Loading Built-in Theme:" << addTheme(std::make_unique<FreesmTheme>());
+-    themeDebugLog() << "Loading Built-in Theme:" << addTheme(std::make_unique<GruvboxTheme>());
+-    themeDebugLog() << "Loading Built-in Theme:" << addTheme(std::make_unique<FreesmLightTheme>());
++    addTheme(std::make_unique<BrightTheme>());
++    addTheme(std::make_unique<FreesmTheme>());
++    addTheme(std::make_unique<GruvboxTheme>());
++    addTheme(std::make_unique<FreesmLightTheme>());
+ 
+-    themeDebugLog() << "<> Initializing System Widget Themes";
+     QStringList styles = QStyleFactory::keys();
+     for (auto& st : styles) {
+ #ifdef Q_OS_WINDOWS
+@@ -153,7 +143,7 @@ void ThemeManager::initializeWidgets()
+             continue;
+         }
+ #endif
+-        themeDebugLog() << "Loading System Theme:" << addTheme(std::make_unique<SystemTheme>(st, m_defaultPalette, false));
++        addTheme(std::make_unique<SystemTheme>(st, m_defaultPalette, false));
+     }
+ 
+     // TODO: need some way to differentiate same name themes in different subdirectories
+@@ -161,7 +151,6 @@ void ThemeManager::initializeWidgets()
+ 
+     if (!m_applicationThemeFolder.mkpath("."))
+         themeWarningLog() << "Couldn't create theme folder";
+-    themeDebugLog() << "Theme Folder Path:" << m_applicationThemeFolder.absolutePath();
+ 
+     QDirIterator directoryIterator(m_applicationThemeFolder.path(), QDir::Dirs | QDir::NoDotAndDotDot);
+     while (directoryIterator.hasNext()) {
+@@ -169,7 +158,6 @@ void ThemeManager::initializeWidgets()
+         QFileInfo themeJson(dir.absoluteFilePath("theme.json"));
+         if (themeJson.exists()) {
+             // Load "theme.json" based themes
+-            themeDebugLog() << "Loading JSON Theme from:" << themeJson.absoluteFilePath();
+             addTheme(std::make_unique<CustomTheme>(getTheme(darkThemeId), themeJson, true));
+         } else {
+             // Load pure QSS Themes
+@@ -177,13 +165,11 @@ void ThemeManager::initializeWidgets()
+             while (stylesheetFileIterator.hasNext()) {
+                 QFile customThemeFile(stylesheetFileIterator.next());
+                 QFileInfo customThemeFileInfo(customThemeFile);
+-                themeDebugLog() << "Loading QSS Theme from:" << customThemeFileInfo.absoluteFilePath();
+                 addTheme(std::make_unique<CustomTheme>(getTheme(darkThemeId), customThemeFileInfo, false));
+             }
+         }
+     }
+ 
+-    themeDebugLog() << "<> Widget themes initialized.";
+ }
+ 
+ #ifndef Q_OS_MACOS
+@@ -263,7 +249,6 @@ void ThemeManager::setApplicationTheme(const QString& name, bool initial)
+     auto themeIter = m_themes.find(name);
+     if (themeIter != m_themes.end()) {
+         auto& theme = themeIter->second;
+-        themeDebugLog() << "applying theme" << theme->name();
+         theme->apply(initial);
+         setTitlebarColorOfAllWindowsOnMac(qApp->palette().window().color());
+ 
+@@ -277,13 +262,11 @@ void ThemeManager::applyCurrentlySelectedTheme(bool initial)
+ {
+     auto settings = APPLICATION->settings();
+     setIconTheme(settings->get("IconTheme").toString());
+-    themeDebugLog() << "<> Icon theme set.";
+     auto applicationTheme = settings->get("ApplicationTheme").toString();
+     if (applicationTheme == "") {
+         applicationTheme = m_defaultStyle;
+     }
+     setApplicationTheme(applicationTheme, initial);
+-    themeDebugLog() << "<> Application theme set.";
+ }
+ 
+ QString ThemeManager::getCatPack(QString catName)
+@@ -291,7 +274,6 @@ QString ThemeManager::getCatPack(QString catName)
+     auto catIter = m_catPacks.find(!catName.isEmpty() ? catName : APPLICATION->settings()->get("BackgroundCat").toString());
+     if (catIter != m_catPacks.end()) {
+         auto& catPack = catIter->second;
+-        themeDebugLog() << "applying catpack" << catPack->id();
+         return catPack->path();
+     } else {
+         themeWarningLog() << "Tried to get invalid catPack:" << catName;
+@@ -331,7 +313,6 @@ void ThemeManager::initializeCatPacks()
+ 
+     if (!m_catPacksFolder.mkpath("."))
+         themeWarningLog() << "Couldn't create catpacks folder";
+-    themeDebugLog() << "CatPacks Folder Path:" << m_catPacksFolder.absolutePath();
+ 
+     QStringList supportedImageFormats;
+     for (auto format : QImageReader::supportedImageFormats()) {
+@@ -347,7 +328,6 @@ void ThemeManager::initializeCatPacks()
+         while (ImageFileIterator.hasNext()) {
+             QFile customCatFile(ImageFileIterator.next());
+             QFileInfo customCatFileInfo(customCatFile);
+-            themeDebugLog() << "Loading CatPack from:" << customCatFileInfo.absoluteFilePath();
+ 
+             if (customCatFileInfo.suffix() == "gif") {
+                 addCatPack(std::unique_ptr<CatPack>(new GifCatPack(customCatFileInfo)));
+@@ -366,7 +346,6 @@ void ThemeManager::initializeCatPacks()
+         if (manifest.isFile()) {
+             try {
+                 // Load background manifest
+-                themeDebugLog() << "Loading background manifest from:" << manifest.absoluteFilePath();
+                 addCatPack(std::unique_ptr<CatPack>(new JsonCatPack(manifest)));
+             } catch (const Exception& e) {
+                 themeWarningLog() << "Couldn't load catpack json:" << e.cause();
+diff --git a/launcher/ui/themes/ThemeManager.h b/launcher/ui/themes/ThemeManager.h
+index eb9a8b9f6..f4b98883b 100644
+--- a/launcher/ui/themes/ThemeManager.h
++++ b/launcher/ui/themes/ThemeManager.h
+@@ -27,9 +27,6 @@
+ #include "ui/themes/CatPack.h"
+ #include "ui/themes/ITheme.h"
+ 
+-inline auto themeDebugLog() {
+-    return qDebug() << "[Theme]";
+-}
+ inline auto themeWarningLog() {
+     return qWarning() << "[Theme]";
+ }
+diff --git a/launcher/updater/prismupdater/PrismUpdater.cpp b/launcher/updater/prismupdater/PrismUpdater.cpp
+index b7d72edde..50793c2bf 100644
+--- a/launcher/updater/prismupdater/PrismUpdater.cpp
++++ b/launcher/updater/prismupdater/PrismUpdater.cpp
+@@ -417,8 +417,7 @@ void PrismUpdaterApp::moveAndFinishUpdate(QDir target)
+     progress.show();
+     QCoreApplication::processEvents();
+ 
+-
+-    auto copy = [this, app_dir, target](QString to_install_file) {
++    auto copy = [app_dir, target](QString to_install_file) {
+         auto rel_path = app_dir.relativeFilePath(to_install_file);
+         auto install_path = FS::PathCombine(target.absolutePath(), rel_path);
+         FS::ensureFilePathExists(install_path);
+@@ -437,7 +436,6 @@ void PrismUpdaterApp::moveAndFinishUpdate(QDir target)
+         if (!iter.hasNext() && !glob.isEmpty()) {
+             if (auto file_info = QFileInfo(FS::PathCombine(m_rootPath, glob)); file_info.exists()) {
+                 error |= copy(file_info.absoluteFilePath());
+-            } else {
+             }
+         } else {
+             while (iter.hasNext()) {
+@@ -894,15 +892,14 @@ void PrismUpdaterApp::backupAppDir()
+     progress.show();
+     QCoreApplication::processEvents();
+ 
+-
+-    auto copy = [this, app_dir, backup_dir](QString to_bak_file) {
++    auto copy = [app_dir, backup_dir](QString to_bak_file) {
+         auto rel_path = app_dir.relativeFilePath(to_bak_file);
+         auto bak_path = FS::PathCombine(backup_dir, rel_path);
+         FS::ensureFilePathExists(bak_path);
+-        auto result = FS::copy(to_bak_file, bak_path).overwrite(true)();
+-        if (!result) {
+-        } else {
+-            if (!FS::deletePath(to_bak_file))
++        if (!FS::copy(to_bak_file, bak_path).overwrite(true)()) {
++            qWarning() << "Could not back up" << to_bak_file;
++        } else if (!FS::deletePath(to_bak_file)) {
++            qWarning() << "Could not remove the backed-up original" << to_bak_file;
+         }
+     };
+ 
+@@ -914,7 +911,6 @@ void PrismUpdaterApp::backupAppDir()
+         if (!iter.hasNext() && !glob.isEmpty()) {
+             if (auto file_info = QFileInfo(FS::PathCombine(app_dir.absolutePath(), glob)); file_info.exists()) {
+                 copy(file_info.absoluteFilePath());
+-            } else {
+             }
+         } else {
+             while (iter.hasNext()) {
+@@ -934,8 +930,7 @@ std::optional<QDir> PrismUpdaterApp::unpackArchive(QFileInfo archive)
+     auto tmp_extract_dir = QDir(temp_extract_path);
+ 
+     auto result = MMCZip::extractDir(archive.absoluteFilePath(), tmp_extract_dir.absolutePath());
+-    if (result) {
+-    } else {
++    if (!result) {
+         showFatalErrorMessage("Failed to extract archive",
+                               tr("Failed to extract %1 to %2").arg(archive.absoluteFilePath()).arg(tmp_extract_dir.absolutePath()));
+         return std::nullopt;
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index 300fea2aa..aa4b585f6 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -68,4 +68,10 @@ ecm_add_test(ConfigMigration_test.cpp LINK_LIBRARIES Launcher_logic Qt${QT_VERSI
+     TEST_NAME ConfigMigration)
+ 
+ ecm_add_test(PNGUtils_test.cpp LINK_LIBRARIES Launcher_logic Qt${QT_VERSION_MAJOR}::Test
+-    TEST_NAME PNGUtils)
+\ No newline at end of file
++    TEST_NAME PNGUtils)
++
++if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
++    ecm_add_test(ForkRuntime_test.cpp LINK_LIBRARIES Launcher_logic Qt${QT_VERSION_MAJOR}::Test TEST_NAME ForkRuntime)
++    target_compile_definitions(ForkRuntime PRIVATE FORK_JAVA_EXECUTABLE="${Java_JAVA_EXECUTABLE}"
++        FORK_JAVA_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/ForkRuntime.java")
++endif()
+diff --git a/tests/ForkRuntime.java b/tests/ForkRuntime.java
+new file mode 100644
+index 000000000..ba22ae722
+--- /dev/null
++++ b/tests/ForkRuntime.java
+@@ -0,0 +1,20 @@
++// SPDX-License-Identifier: GPL-3.0-only
++import java.nio.file.Files;
++import java.nio.file.Path;
++import java.nio.file.Paths;
++
++class ForkRuntime {
++    public static void main(String[] args) throws Exception {
++        Files.createDirectories(Paths.get("logs"));
++        Files.writeString(Paths.get("logs", "latest.log"), "game log\n");
++        Files.writeString(Paths.get(System.getProperty("user.home"), "java-home.txt"), "home\n");
++        Files.writeString(Paths.get(System.getProperty("java.io.tmpdir"), "java-temp.txt"), "tmp\n");
++        for (String key : new String[] { "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "TMPDIR" }) {
++            Path target = Paths.get(System.getenv(key), key + ".txt");
++            Files.writeString(target, key);
++        }
++        System.out.println("game stdout");
++        System.err.println("game stderr");
++        System.exit(23);
++    }
++}
+diff --git a/tests/ForkRuntime_test.cpp b/tests/ForkRuntime_test.cpp
+new file mode 100644
+index 000000000..8f4046e17
+--- /dev/null
++++ b/tests/ForkRuntime_test.cpp
+@@ -0,0 +1,82 @@
++// SPDX-License-Identifier: GPL-3.0-only
++#include <QTemporaryDir>
++#include <QtTest>
++
++#include "LoggedProcess.h"
++#include "minecraft/GameRuntimePaths.h"
++#include "updater/prismupdater/AppImageUpdateFile.h"
++
++class ForkRuntimeTest : public QObject {
++    Q_OBJECT
++   private slots:
++    void gamePathsAndOutput()
++    {
++        QTemporaryDir temp;
++        QVERIFY(temp.isValid());
++        const QDir instance(temp.path() + "/instance with spaces");
++        QVERIFY(instance.mkpath("minecraft"));
++        QStringList args{ QStringLiteral(FORK_JAVA_FIXTURE) };
++        QVERIFY(GameRuntimePaths::prepare(instance.absolutePath(), args));
++        auto env = QProcessEnvironment::systemEnvironment();
++        const auto originalHome = env.value("HOME");
++        GameRuntimePaths::setDefaults(env, instance.absolutePath());
++        QCOMPARE(env.value("HOME"), originalHome);
++
++        LoggedProcess process;
++        process.setWorkingDirectory(instance.absoluteFilePath("minecraft"));
++        process.setProcessEnvironment(env);
++        QStringList stdoutLines;
++        QStringList stderrLines;
++        connect(&process, &LoggedProcess::log, this, [&](const QStringList &lines, MessageLevel level) {
++            if (level == MessageLevel::StdOut)
++                stdoutLines.append(lines);
++            if (level == MessageLevel::StdErr)
++                stderrLines.append(lines);
++        });
++        process.start(QStringLiteral(FORK_JAVA_EXECUTABLE), args);
++        QVERIFY(process.waitForFinished(20000));
++        QCOMPARE(process.exitCode(), 23);
++        QVERIFY(stdoutLines.contains("game stdout"));
++        QVERIFY(stderrLines.contains("game stderr"));
++        QVERIFY(QFileInfo::exists(instance.absoluteFilePath("minecraft/logs/latest.log")));
++        const auto runtime = GameRuntimePaths::root(instance.absolutePath());
++        for (const auto *path : { "home/java-home.txt", "tmp/java-temp.txt", "tmp/TMPDIR.txt", "config/XDG_CONFIG_HOME.txt",
++                                  "cache/XDG_CACHE_HOME.txt", "data/XDG_DATA_HOME.txt", "state/XDG_STATE_HOME.txt" }) {
++            QVERIFY2(QFileInfo::exists(runtime.absoluteFilePath(path)), path);
++        }
++
++        QStringList overrides{ "-Duser.home=/explicit/home", "-Djava.io.tmpdir=/explicit/tmp" };
++        const auto expected = overrides;
++        QVERIFY(GameRuntimePaths::prepare(instance.absolutePath(), overrides));
++        QCOMPARE(overrides, expected);
++    }
++
++    void atomicUpdate()
++    {
++        QTemporaryDir temp;
++        QVERIFY(temp.isValid());
++        QFile target(temp.filePath("freesm.AppImage"));
++        QVERIFY(target.open(QIODevice::WriteOnly));
++        QCOMPARE(target.write("old"), 3);
++        QVERIFY(target.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
++        target.close();
++        QFile download(temp.filePath("download"));
++        QVERIFY(download.open(QIODevice::WriteOnly));
++        QCOMPARE(download.write("new"), 3);
++        download.close();
++        const auto digest = QCryptographicHash::hash("new", QCryptographicHash::Sha256);
++
++        QVERIFY(!installVerifiedAppImage(download.fileName(), target.fileName(), 3, QByteArray(32, '\0')));
++        QVERIFY(!installVerifiedAppImage(download.fileName(), target.fileName(), 4, digest));
++        QVERIFY(target.open(QIODevice::ReadOnly));
++        QCOMPARE(target.readAll(), QByteArray("old"));
++        target.close();
++        QVERIFY(installVerifiedAppImage(download.fileName(), target.fileName(), 3, digest));
++        QVERIFY(QFileInfo(target.fileName()).isExecutable());
++        QVERIFY(target.open(QIODevice::ReadOnly));
++        QCOMPARE(target.readAll(), QByteArray("new"));
++    }
++};
++
++QTEST_GUILESS_MAIN(ForkRuntimeTest)
++#include "ForkRuntime_test.moc"

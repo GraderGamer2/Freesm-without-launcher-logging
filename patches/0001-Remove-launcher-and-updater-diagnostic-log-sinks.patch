@@ -1,0 +1,1354 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Mon, 30 Nov 2026 07:54:47 +0700
+Subject: [PATCH 1/3] Remove launcher and updater diagnostic log sinks
+
+---
+ CMakeLists.txt                                |   2 -
+ launcher/Application.cpp                      | 277 +-----------------
+ launcher/Application.h                        |   6 -
+ launcher/CMakeLists.txt                       |  10 +-
+ launcher/MessageLevel.cpp                     |  18 --
+ launcher/MessageLevel.h                       |   1 -
+ launcher/filelink/FileLink.cpp                |   2 -
+ launcher/main.cpp                             |   4 +-
+ launcher/qtlogging.ini                        |  19 --
+ launcher/ui/MainWindow.cpp                    |  10 -
+ launcher/ui/MainWindow.h                      |   1 -
+ launcher/ui/MainWindow.ui                     |  26 --
+ launcher/ui/ViewLogWindow.cpp                 |  26 --
+ launcher/ui/ViewLogWindow.h                   |  23 --
+ launcher/updater/PrismExternalUpdater.cpp     |   2 +-
+ .../updater/prismupdater/PrismUpdater.cpp     | 195 +-----------
+ launcher/updater/prismupdater/PrismUpdater.h  |   6 -
+ .../updater/prismupdater/updater_main.cpp     |   3 +
+ program_info/win_install.nsi.in               |   1 -
+ 19 files changed, 16 insertions(+), 616 deletions(-)
+ delete mode 100644 launcher/qtlogging.ini
+ delete mode 100644 launcher/ui/ViewLogWindow.cpp
+ delete mode 100644 launcher/ui/ViewLogWindow.h
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 5bcfe3453..15760bff9 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -458,8 +458,6 @@ elseif(UNIX)
+     install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/${Launcher_PNG_256} DESTINATION "${KDE_INSTALL_ICONDIR}/hicolor/256x256/apps" RENAME "${Launcher_AppID}.png")
+     install(FILES ${CMAKE_CURRENT_BINARY_DIR}/${Launcher_MIMEInfo} DESTINATION ${KDE_INSTALL_MIMEDIR})
+ 
+-    install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/launcher/qtlogging.ini" DESTINATION "share/${Launcher_Name}")
+-
+     set(PLUGIN_DEST_DIR "plugins")
+     set(BUNDLE_DEST_DIR ".")
+     set(RESOURCES_DEST_DIR ".")
+diff --git a/launcher/Application.cpp b/launcher/Application.cpp
+index fda21d2bf..15b79a5c7 100644
+--- a/launcher/Application.cpp
++++ b/launcher/Application.cpp
+@@ -54,7 +54,6 @@
+ #include "ui/InstanceWindow.h"
+ #include "ui/MainWindow.h"
+ #include "ui/ToolTipFilter.h"
+-#include "ui/ViewLogWindow.h"
+ 
+ #include "ui/dialogs/ProgressDialog.h"
+ #include "ui/instanceview/AccessibleInstanceView.h"
+@@ -169,8 +168,6 @@
+ #include <QStyleHints>
+ #endif
+ 
+-#include "console/Console.h"
+-
+ #define STRINGIFY(x) #x
+ #define TOSTRING(x) STRINGIFY(x)
+ 
+@@ -178,96 +175,8 @@ static const QLatin1String liveCheckFile("live.check");
+ 
+ PixmapCache* PixmapCache::s_instance = nullptr;
+ 
+-static bool isANSIColorConsole;
+-
+-static QString defaultLogFormat = QStringLiteral(
+-    "%{time process}"
+-    " "
+-    "%{if-debug}Debug:%{endif}"
+-    "%{if-info}Info:%{endif}"
+-    "%{if-warning}Warning:%{endif}"
+-    "%{if-critical}Critical:%{endif}"
+-    "%{if-fatal}Fatal:%{endif}"
+-    " "
+-    "%{if-category}[%{category}] %{endif}"
+-    "%{message}"
+-    " "
+-    "(%{function}:%{line})");
+-
+-#define ansi_reset "\x1b[0m"
+-#define ansi_bold "\x1b[1m"
+-#define ansi_reset_bold "\x1b[22m"
+-#define ansi_faint "\x1b[2m"
+-#define ansi_italic "\x1b[3m"
+-#define ansi_red_fg "\x1b[31m"
+-#define ansi_green_fg "\x1b[32m"
+-#define ansi_yellow_fg "\x1b[33m"
+-#define ansi_blue_fg "\x1b[34m"
+-#define ansi_purple_fg "\x1b[35m"
+-#define ansi_inverse "\x1b[7m"
+-
+-// clang-format off
+-static QString ansiLogFormat = QStringLiteral(
+-    ansi_faint "%{time process}" ansi_reset
+-    " "
+-    "%{if-debug}" ansi_bold ansi_green_fg "D:" ansi_reset "%{endif}"
+-    "%{if-info}" ansi_bold ansi_blue_fg "I:" ansi_reset "%{endif}"
+-    "%{if-warning}" ansi_bold ansi_yellow_fg "W:" ansi_reset_bold "%{endif}"
+-    "%{if-critical}" ansi_bold ansi_red_fg "C:" ansi_reset_bold "%{endif}"
+-    "%{if-fatal}" ansi_bold ansi_inverse ansi_red_fg "F:" ansi_reset_bold "%{endif}"
+-    " "
+-    "%{if-category}" ansi_bold "[%{category}]" ansi_reset_bold " %{endif}"
+-    "%{message}"
+-    " "
+-    ansi_reset ansi_faint "(%{function}:%{line})" ansi_reset
+-);
+-// clang-format on
+-
+-#undef ansi_inverse
+-#undef ansi_purple_fg
+-#undef ansi_blue_fg
+-#undef ansi_yellow_fg
+-#undef ansi_green_fg
+-#undef ansi_red_fg
+-#undef ansi_italic
+-#undef ansi_faint
+-#undef ansi_bold
+-#undef ansi_reset_bold
+-#undef ansi_reset
+-
+ namespace {
+ 
+-/** This is used so that we can output to the log file in addition to the CLI. */
+-void appDebugOutput(QtMsgType type, const QMessageLogContext& context, const QString& msg)
+-{
+-    static std::mutex loggerMutex;
+-    const std::lock_guard<std::mutex> lock(loggerMutex);  // synchronized, QFile logFile is not thread-safe
+-
+-    if (isANSIColorConsole) {
+-        // ensure default is set for log file
+-        qSetMessagePattern(defaultLogFormat);
+-    }
+-
+-    QString out = qFormatLogMessage(type, context, msg);
+-    if (APPLICATION->logModel) {
+-        APPLICATION->logModel->append(MessageLevel::fromQtMsgType(type), out);
+-    }
+-
+-    out += QChar::LineFeed;
+-    APPLICATION->logFile->write(out.toUtf8());
+-    APPLICATION->logFile->flush();
+-
+-    if (isANSIColorConsole) {
+-        // format ansi for console;
+-        qSetMessagePattern(ansiLogFormat);
+-        out = qFormatLogMessage(type, context, msg);
+-        out += QChar::LineFeed;
+-    }
+-
+-    QTextStream(stderr) << out.toLocal8Bit();
+-    fflush(stderr);
+-}
+-
+ QString combineAppDataPath(const QString& path)
+ {
+     return FS::PathCombine(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation), path);
+@@ -329,10 +238,6 @@ std::tuple<QDateTime, QString, QString, QString, QString> read_lock_File(const Q
+ 
+ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
+ {
+-    if (console::isConsole()) {
+-        isANSIColorConsole = true;
+-    }
+-
+     setOrganizationName(BuildConfig.LAUNCHER_NAME);
+     setOrganizationDomain(BuildConfig.LAUNCHER_DOMAIN);
+     setApplicationName(BuildConfig.LAUNCHER_NAME);
+@@ -399,7 +304,6 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
+         return;
+     }
+ 
+-    QString origcwdPath = QDir::currentPath();
+     QString binPath = applicationDirPath();
+ 
+     {
+@@ -417,7 +321,6 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
+ #endif
+     }
+ 
+-    QString adjustedBy;
+     QString dataPath;
+     // change folder
+     QString dataDirEnv;
+@@ -425,11 +328,9 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
+     if (!dirParam.isEmpty()) {
+         // the dir param. it makes multimc data path point to whatever the user specified
+         // on command line
+-        adjustedBy = "Command line";
+         dataPath = dirParam;
+     } else if (dataDirEnv = QProcessEnvironment::systemEnvironment().value(QString("%1_DATA_DIR").arg(BuildConfig.LAUNCHER_NAME.toUpper()));
+                !dataDirEnv.isEmpty()) {
+-        adjustedBy = "System environment";
+         dataPath = dataDirEnv;
+     } else {
+         QDir foo;
+@@ -440,16 +341,13 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
+         }
+ 
+         dataPath = foo.absolutePath();
+-        adjustedBy = "Persistent data path";
+ 
+ #ifndef Q_OS_MACOS
+         if (auto portableUserData = FS::PathCombine(m_rootPath, "UserData"); QDir(portableUserData).exists()) {
+             dataPath = portableUserData;
+-            adjustedBy = "Portable user data path";
+             m_portable = true;
+         } else if (QFile::exists(FS::PathCombine(m_rootPath, "portable.txt"))) {
+             dataPath = m_rootPath;
+-            adjustedBy = "Portable data path";
+             m_portable = true;
+         }
+ #endif
+@@ -483,7 +381,6 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
+     /*
+      * Establish the mechanism for communication with an already running PrismLauncher that uses the same data path.
+      * If there is one, tell it what the user actually wanted to do and exit.
+-     * We want to initialize this before logging to avoid messing with the log of a potential already running copy.
+      */
+     auto appID = ApplicationId::fromPathAndVersion(QDir::currentPath(), BuildConfig.printableVersionString());
+     {
+@@ -537,86 +434,6 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
+         }
+     }
+ 
+-    // init the logger
+-    {
+-        static const QString baseLogFile = BuildConfig.LAUNCHER_NAME + "-%0.log";
+-        static const QString logBase = FS::PathCombine("logs", baseLogFile);
+-        if (FS::ensureFolderPathExists("logs")) {  // if this did not fail
+-            for (auto i = 0; i <= 4; i++)
+-                if (auto oldName = baseLogFile.arg(i);
+-                    QFile::exists(oldName))  // do not pointlessly delete new files if the old ones are not there
+-                    FS::move(oldName, logBase.arg(i));
+-        }
+-
+-        for (auto i = 4; i > 0; i--)
+-            FS::move(logBase.arg(i - 1), logBase.arg(i));
+-
+-        logFile = std::unique_ptr<QFile>(new QFile(logBase.arg(0)));
+-        if (!logFile->open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate)) {
+-            showFatalErrorMessage("The launcher data folder is not writable!",
+-                                  QString("The launcher couldn't create a log file - %1.\n"
+-                                          "\n"
+-                                          "Make sure you have write permissions to the data folder.\n"
+-                                          "(%2)\n"
+-                                          "\n"
+-                                          "The launcher cannot continue until you fix this problem.")
+-                                      .arg(logFile->errorString())
+-                                      .arg(dataPath));
+-            return;
+-        }
+-        qInstallMessageHandler(appDebugOutput);
+-        qSetMessagePattern(defaultLogFormat);
+-
+-        logModel.reset(new LogModel(this));
+-
+-        bool foundLoggingRules = false;
+-
+-        auto logRulesFile = QStringLiteral("qtlogging.ini");
+-        auto logRulesPath = FS::PathCombine(dataPath, logRulesFile);
+-
+-        qInfo() << "Testing" << logRulesPath << "...";
+-        foundLoggingRules = QFile::exists(logRulesPath);
+-
+-        // search the dataPath()
+-        // seach app data standard path
+-        if (!foundLoggingRules && !isPortable() && dirParam.isEmpty() && dataDirEnv.isEmpty()) {
+-            logRulesPath = QStandardPaths::locate(QStandardPaths::AppDataLocation, FS::PathCombine("..", logRulesFile));
+-            if (!logRulesPath.isEmpty()) {
+-                qInfo() << "Found" << logRulesPath << "...";
+-                foundLoggingRules = true;
+-            }
+-        }
+-        // seach root path
+-        if (!foundLoggingRules) {
+-#if defined(Q_OS_LINUX) || defined(Q_OS_FREEBSD) || defined(Q_OS_OPENBSD)
+-            logRulesPath = FS::PathCombine(m_rootPath, "share", BuildConfig.LAUNCHER_NAME, logRulesFile);
+-#else
+-            logRulesPath = FS::PathCombine(m_rootPath, logRulesFile);
+-#endif
+-            qInfo() << "Testing" << logRulesPath << "...";
+-            foundLoggingRules = QFile::exists(logRulesPath);
+-        }
+-
+-        if (foundLoggingRules) {
+-            // load and set logging rules
+-            qInfo() << "Loading logging rules from:" << logRulesPath;
+-            QSettings loggingRules(logRulesPath, QSettings::IniFormat);
+-            loggingRules.beginGroup("Rules");
+-            QStringList rule_names = loggingRules.childKeys();
+-            QStringList rules;
+-            qInfo() << "Setting log rules:";
+-            for (auto rule_name : rule_names) {
+-                auto rule = QString("%1=%2").arg(rule_name).arg(loggingRules.value(rule_name).toString());
+-                rules.append(rule);
+-                qInfo() << "    " << rule;
+-            }
+-            auto rules_str = rules.join("\n");
+-            QLoggingCategory::setFilterRules(rules_str);
+-        }
+-
+-        qInfo() << "<> Log initialized.";
+-    }
+-
+     {
+         struct Migration {
+             QString oldData;
+@@ -636,36 +453,6 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
+         }
+     }
+ 
+-    {
+-        qInfo() << qPrintable(BuildConfig.LAUNCHER_DISPLAYNAME + ", " + QString(BuildConfig.LAUNCHER_COPYRIGHT).replace("\n", ", "));
+-        qInfo() << "Version                    :" << BuildConfig.printableVersionString();
+-        qInfo() << "Platform                   :" << BuildConfig.BUILD_PLATFORM;
+-        qInfo() << "Git commit                 :" << BuildConfig.GIT_COMMIT;
+-        qInfo() << "Git refspec                :" << BuildConfig.GIT_REFSPEC;
+-        qInfo() << "Compiled for               :" << BuildConfig.systemID();
+-        qInfo() << "Compiled by                :" << BuildConfig.compilerID();
+-        qInfo() << "Build Artifact             :" << BuildConfig.BUILD_ARTIFACT;
+-        qInfo() << "Updates Enabled            :" << (updaterEnabled() ? "Yes" : "No");
+-        if (adjustedBy.size()) {
+-            qInfo() << "Work dir before adjustment :" << origcwdPath;
+-            qInfo() << "Work dir after adjustment  :" << QDir::currentPath();
+-            qInfo() << "Adjusted by                :" << adjustedBy;
+-        } else {
+-            qInfo() << "Work dir                   :" << QDir::currentPath();
+-        }
+-        qInfo() << "Binary path                :" << binPath;
+-        qInfo() << "Application root path      :" << m_rootPath;
+-        if (!m_instanceIdToLaunch.isEmpty()) {
+-            qInfo() << "ID of instance to launch   :" << m_instanceIdToLaunch;
+-        }
+-        if (!m_serverToJoin.isEmpty()) {
+-            qInfo() << "Address of server to join  :" << m_serverToJoin;
+-        } else if (!m_worldToJoin.isEmpty()) {
+-            qInfo() << "Name of the world to join  :" << m_worldToJoin;
+-        }
+-        qInfo() << "<> Paths set.";
+-    }
+-
+     if (m_liveCheck) {
+         QFile check(liveCheckFile);
+         if (check.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+@@ -1106,10 +893,6 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
+             // save any remaining instance state
+             m_instances->saveNow();
+         }
+-        if (logFile) {
+-            logFile->flush();
+-            logFile->close();
+-        }
+     });
+ 
+     updateCapabilities();
+@@ -1118,8 +901,6 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
+ 
+     // check update locks
+     {
+-        auto update_log_path = FS::PathCombine(m_dataPath, "logs", "prism_launcher_update.log");
+-
+         auto update_lock = QFileInfo(FS::PathCombine(m_dataPath, ".prism_launcher_update.lock"));
+         if (update_lock.exists()) {
+             auto [timestamp, from, to, target, data_path] = read_lock_File(update_lock.absoluteFilePath());
+@@ -1132,18 +913,12 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
+                               "\n"
+                               "This likely means that a update attempt failed. Please ensure your installation is in working order before "
+                               "proceeding.\n"
+-                              "Check the Prism Launcher updater log at: \n"
+-                              "%7\n"
+-                              "for details on the last update attempt.\n"
+-                              "\n"
+                               "To delete this lock and proceed select \"Ignore\" below.")
+                                .arg(update_lock.absoluteFilePath())
+-                               .arg(timestamp.toString(Qt::ISODate), from, to, target, data_path)
+-                               .arg(update_log_path);
++                               .arg(timestamp.toString(Qt::ISODate), from, to, target, data_path);
+             auto msgBox = QMessageBox(QMessageBox::Warning, tr("Update In Progress"), infoMsg, QMessageBox::Ignore | QMessageBox::Abort);
+             msgBox.setDefaultButton(QMessageBox::Abort);
+             msgBox.setModal(true);
+-            msgBox.setDetailedText(FS::read(update_log_path));
+             msgBox.setMinimumWidth(460);
+             msgBox.adjustSize();
+             auto res = msgBox.exec();
+@@ -1167,15 +942,10 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
+             auto infoMsg = tr("An update attempt failed\n"
+                               "\n"
+                               "Please ensure your installation is in working order before "
+-                              "proceeding.\n"
+-                              "Check the Prism Launcher updater log at: \n"
+-                              "%1\n"
+-                              "for details on the last update attempt.")
+-                               .arg(update_log_path);
++                              "proceeding.");
+             auto msgBox = QMessageBox(QMessageBox::Warning, tr("Update Failed"), infoMsg, QMessageBox::Ignore | QMessageBox::Abort);
+             msgBox.setDefaultButton(QMessageBox::Abort);
+             msgBox.setModal(true);
+-            msgBox.setDetailedText(FS::read(update_log_path));
+             msgBox.setMinimumWidth(460);
+             msgBox.adjustSize();
+             auto res = msgBox.exec();
+@@ -1198,15 +968,10 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
+         if (update_success_marker.exists()) {
+             auto infoMsg = tr("Update succeeded\n"
+                               "\n"
+-                              "You are now running %1 .\n"
+-                              "Check the Prism Launcher updater log at: \n"
+-                              "%2\n"
+-                              "for details.")
+-                               .arg(BuildConfig.printableVersionString())
+-                               .arg(update_log_path);
++                              "You are now running %1.")
++                               .arg(BuildConfig.printableVersionString());
+             auto msgBox = new QMessageBox(QMessageBox::Information, tr("Update Succeeded"), infoMsg, QMessageBox::Ok);
+             msgBox->setDefaultButton(QMessageBox::Ok);
+-            msgBox->setDetailedText(FS::read(update_log_path));
+             msgBox->setAttribute(Qt::WA_DeleteOnClose);
+             msgBox->setMinimumWidth(460);
+             msgBox->adjustSize();
+@@ -1475,11 +1240,7 @@ void Application::showFatalErrorMessage(const QString& title, const QString& con
+     dialog->exec();
+ }
+ 
+-Application::~Application()
+-{
+-    // Shut down logger by setting the logger function to nothing
+-    qInstallMessageHandler(nullptr);
+-}
++Application::~Application() = default;
+ 
+ void Application::messageReceived(const QByteArray& message)
+ {
+@@ -1760,20 +1521,6 @@ MainWindow* Application::showMainWindow(bool minimized)
+     return m_mainWindow;
+ }
+ 
+-ViewLogWindow* Application::showLogWindow()
+-{
+-    if (m_viewLogWindow) {
+-        m_viewLogWindow->setWindowState(m_viewLogWindow->windowState() & ~Qt::WindowMinimized);
+-        m_viewLogWindow->raise();
+-        m_viewLogWindow->activateWindow();
+-    } else {
+-        m_viewLogWindow = new ViewLogWindow();
+-        connect(m_viewLogWindow, &ViewLogWindow::isClosing, this, &Application::on_windowClose);
+-        m_openWindows++;
+-    }
+-    return m_viewLogWindow;
+-}
+-
+ InstanceWindow* Application::showInstanceWindow(BaseInstance* instance, QString page)
+ {
+     if (!instance)
+@@ -1828,10 +1575,6 @@ void Application::on_windowClose()
+     if (mainWindow) {
+         m_mainWindow = nullptr;
+     }
+-    auto logWindow = qobject_cast<ViewLogWindow*>(sender());
+-    if (logWindow) {
+-        m_viewLogWindow = nullptr;
+-    }
+     // quit when there are no more windows.
+     if (shouldExitNow()) {
+         exit(0);
+@@ -1999,8 +1742,6 @@ bool Application::handleDataMigration(const QString& currentData,
+     QString nomigratePath = FS::PathCombine(currentData, name + "_nomigrate.txt");
+     QStringList configPaths = { FS::PathCombine(oldData, configFile), FS::PathCombine(oldData, BuildConfig.LAUNCHER_CONFIGFILE) };
+ 
+-    QLocale locale;
+-
+     // Is there a valid config at the old location?
+     bool configExists = false;
+     for (QString configPath : configPaths) {
+@@ -2022,13 +1763,6 @@ bool Application::handleDataMigration(const QString& currentData,
+     } else {
+         message = tr("It looks like you used %1 before. Do you want to migrate your data to the new location of %2?")
+                       .arg(name, BuildConfig.LAUNCHER_DISPLAYNAME);
+-
+-        QFileInfo logInfo(FS::PathCombine(oldData, name + "-0.log"));
+-        if (logInfo.exists()) {
+-            QString lastModified = logInfo.lastModified().toString(locale.dateFormat());
+-            message = tr("It looks like you used %1 on %2 before. Do you want to migrate your data to the new location of %3?")
+-                          .arg(name, lastModified, BuildConfig.LAUNCHER_DISPLAYNAME);
+-        }
+     }
+ 
+     QMessageBox::StandardButton askMoveDialogue =
+@@ -2055,7 +1789,6 @@ bool Application::handleDataMigration(const QString& currentData,
+         QList<Filter> filters;
+         filters.append(equals(configFile));
+         filters.append(equals(BuildConfig.LAUNCHER_CONFIGFILE));  // it's possible that we already used that directory before
+-        filters.append(startsWith("logs/"));
+         filters.append(equals("accounts.json"));
+         filters.append(startsWith("accounts/"));
+         filters.append(startsWith("assets/"));
+diff --git a/launcher/Application.h b/launcher/Application.h
+index c26cbe4a7..e287ffd15 100644
+--- a/launcher/Application.h
++++ b/launcher/Application.h
+@@ -57,7 +57,6 @@ class LaunchController;
+ class LocalPeer;
+ class InstanceWindow;
+ class MainWindow;
+-class ViewLogWindow;
+ class SetupWizard;
+ class GenericPageProvider;
+ class QFile;
+@@ -79,7 +78,6 @@ class IconTheme;
+ class DiscordIntegration;
+ class BaseInstance;
+ 
+-class LogModel;
+ 
+ struct MinecraftTarget;
+ class MinecraftAccount;
+@@ -195,7 +193,6 @@ class Application : public QApplication {
+ 
+     InstanceWindow* showInstanceWindow(BaseInstance* instance, QString page = QString());
+     MainWindow* showMainWindow(bool minimized = false);
+-    ViewLogWindow* showLogWindow();
+ 
+     void updateIsRunning(bool running);
+     bool updatesAreAllowed();
+@@ -303,7 +300,6 @@ class Application : public QApplication {
+     MainWindow* m_mainWindow = nullptr;
+ 
+     // log window, if any
+-    ViewLogWindow* m_viewLogWindow = nullptr;
+ 
+     // peer launcher instance connector - used to implement single instance launcher and signalling
+     LocalPeer* m_peerInstance = nullptr;
+@@ -323,8 +319,6 @@ class Application : public QApplication {
+     QList<QUrl> m_urlsToImport;
+     QString m_instanceIdToShowWindowOf;
+     bool m_showMainWindow = false;
+-    std::unique_ptr<QFile> logFile;
+-    std::unique_ptr<LogModel> logModel;
+ 
+    public:
+     void addQSavePath(QString);
+diff --git a/launcher/CMakeLists.txt b/launcher/CMakeLists.txt
+index 8f0be97de..23e60921d 100644
+--- a/launcher/CMakeLists.txt
++++ b/launcher/CMakeLists.txt
+@@ -1,3 +1,5 @@
++add_compile_definitions(QT_NO_DEBUG_OUTPUT QT_NO_INFO_OUTPUT)
++
+ project(application)
+ 
+ ################################ FILES ################################
+@@ -884,8 +886,6 @@ SET(LAUNCHER_SOURCES
+     ui/MainWindow.cpp
+     ui/InstanceWindow.h
+     ui/InstanceWindow.cpp
+-    ui/ViewLogWindow.h
+-    ui/ViewLogWindow.cpp
+     ui/ToolTipFilter.h
+     ui/ToolTipFilter.cpp
+ 
+@@ -1757,12 +1757,6 @@ if(WIN32 OR (UNIX AND APPLE))
+         CODE "file(WRITE \"\${CMAKE_INSTALL_PREFIX}/${RESOURCES_DEST_DIR}/qt.conf\" \" \")"
+         COMPONENT bundle
+     )
+-    # Add qtlogging.ini as a config file
+-    install(
+-        FILES "qtlogging.ini"
+-        DESTINATION ${CMAKE_INSTALL_PREFIX}/${RESOURCES_DEST_DIR}
+-        COMPONENT bundle
+-    )
+ endif()
+ 
+ find_program(CLANG_FORMAT clang-format OPTIONAL)
+diff --git a/launcher/MessageLevel.cpp b/launcher/MessageLevel.cpp
+index e5f4eb19a..15eead004 100644
+--- a/launcher/MessageLevel.cpp
++++ b/launcher/MessageLevel.cpp
+@@ -25,24 +25,6 @@ MessageLevel MessageLevel::fromName(const QString& levelName)
+         return MessageLevel::Unknown;
+ }
+ 
+-MessageLevel MessageLevel::fromQtMsgType(const QtMsgType& type)
+-{
+-    switch (type) {
+-        case QtDebugMsg:
+-            return MessageLevel::Debug;
+-        case QtInfoMsg:
+-            return MessageLevel::Info;
+-        case QtWarningMsg:
+-            return MessageLevel::Warning;
+-        case QtCriticalMsg:
+-            return MessageLevel::Error;
+-        case QtFatalMsg:
+-            return MessageLevel::Fatal;
+-        default:
+-            return MessageLevel::Unknown;
+-    }
+-}
+-
+ /* Get message level from a line. Line is modified if it was successful. */
+ MessageLevel MessageLevel::takeFromLine(QString& line)
+ {
+diff --git a/launcher/MessageLevel.h b/launcher/MessageLevel.h
+index cff098664..3f1ddf98d 100644
+--- a/launcher/MessageLevel.h
++++ b/launcher/MessageLevel.h
+@@ -24,7 +24,6 @@ struct MessageLevel {
+     using enum Enum;
+     constexpr MessageLevel(Enum e = Unknown) : m_type(e) {}
+     static MessageLevel fromName(const QString& type);
+-    static MessageLevel fromQtMsgType(const QtMsgType& type);
+     static MessageLevel fromLine(const QString& line);
+     inline bool isValid() const { return m_type != Unknown; }
+     std::strong_ordering operator<=>(const MessageLevel& other) const = default;
+diff --git a/launcher/filelink/FileLink.cpp b/launcher/filelink/FileLink.cpp
+index eb934942d..174aaf7dd 100644
+--- a/launcher/filelink/FileLink.cpp
++++ b/launcher/filelink/FileLink.cpp
+@@ -219,6 +219,4 @@ void FileLinkApp::readPathPairs()
+ FileLinkApp::~FileLinkApp()
+ {
+     qDebug() << "link program shutting down";
+-    // Shut down logger by setting the logger function to nothing
+-    qInstallMessageHandler(nullptr);
+ }
+diff --git a/launcher/main.cpp b/launcher/main.cpp
+index 8c34fdd12..43f756d1e 100644
+--- a/launcher/main.cpp
++++ b/launcher/main.cpp
+@@ -33,7 +33,7 @@
+  *      limitations under the License.
+  */
+ 
+-#include <iostream>
++#include <QLoggingCategory>
+ 
+ #include "Application.h"
+ 
+@@ -48,7 +48,7 @@ int main(int argc, char* argv[])
+     console::WindowsConsoleGuard _consoleGuard;
+ #endif
+ 
+-    // initialize Qt
++    QLoggingCategory::setFilterRules(QStringLiteral("*.debug=false\n*.info=false"));
+     Application app(argc, argv);
+     switch (app.status()) {
+         case Application::StartingUp:
+diff --git a/launcher/qtlogging.ini b/launcher/qtlogging.ini
+deleted file mode 100644
+index c3577d951..000000000
+--- a/launcher/qtlogging.ini
++++ /dev/null
+@@ -1,19 +0,0 @@
+-[Rules]
+-*.debug=true
+-# prevent log spam and strange bugs
+-# qt.qpa.drawing in particular causes theme artifacts on MacOS
+-qt.*.debug=false
+-# supress image format noise
+-kf.imageformats.plugins.hdr = false
+-kf.imageformats.plugins.xcf = false
+-# don't log credentials by default
+-launcher.auth.credentials.debug=false
+-# remove the debug lines, other log levels still get through
+-launcher.task.net.download.debug=false
+-# enable or disable whole catageries
+-launcher.task.net=true
+-launcher.task=false
+-launcher.task.net.upload=true
+-launcher.task.net.metacache=false
+-launcher.task.net.metacache.http=true
+-
+diff --git a/launcher/ui/MainWindow.cpp b/launcher/ui/MainWindow.cpp
+index d72a09b87..cecde2d55 100644
+--- a/launcher/ui/MainWindow.cpp
++++ b/launcher/ui/MainWindow.cpp
+@@ -93,7 +93,6 @@
+ #include "InstanceWindow.h"
+ 
+ #include "ui/GuiUtil.h"
+-#include "ui/ViewLogWindow.h"
+ #include "ui/dialogs/AboutDialog.h"
+ #include "ui/dialogs/CopyInstanceDialog.h"
+ #include "ui/dialogs/CreateShortcutDialog.h"
+@@ -240,10 +239,6 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
+         ui->actionViewJavaFolder->setEnabled(BuildConfig.JAVA_DOWNLOADER_ENABLED);
+     }
+ 
+-    {  // logs viewing
+-        connect(ui->actionViewLog, &QAction::triggered, this, [] { APPLICATION->showLogWindow(); });
+-    }
+-
+     // add the toolbar toggles to the view menu
+     ui->viewMenu->addAction(ui->instanceToolBar->toggleViewAction());
+     ui->viewMenu->addAction(ui->newsToolBar->toggleViewAction());
+@@ -1329,11 +1324,6 @@ void MainWindow::on_actionViewIconsFolder_triggered()
+     DesktopServices::openPath(APPLICATION->icons()->getDirectory(), true);
+ }
+ 
+-void MainWindow::on_actionViewLogsFolder_triggered()
+-{
+-    DesktopServices::openPath("logs", true);
+-}
+-
+ void MainWindow::on_actionViewJavaFolder_triggered()
+ {
+     DesktopServices::openPath(APPLICATION->javaPath(), true);
+diff --git a/launcher/ui/MainWindow.h b/launcher/ui/MainWindow.h
+index 8adf139c8..3bd60944c 100644
+--- a/launcher/ui/MainWindow.h
++++ b/launcher/ui/MainWindow.h
+@@ -117,7 +117,6 @@ class MainWindow : public QMainWindow {
+     void on_actionViewWidgetThemeFolder_triggered();
+     void on_actionViewCatPackFolder_triggered();
+     void on_actionViewIconsFolder_triggered();
+-    void on_actionViewLogsFolder_triggered();
+     void on_actionViewJavaFolder_triggered();
+ 
+     void on_actionViewSkinsFolder_triggered();
+diff --git a/launcher/ui/MainWindow.ui b/launcher/ui/MainWindow.ui
+index d3e491007..afb9127f3 100644
+--- a/launcher/ui/MainWindow.ui
++++ b/launcher/ui/MainWindow.ui
+@@ -206,7 +206,6 @@
+     <addaction name="actionViewCatPackFolder"/>
+     <addaction name="actionViewIconsFolder"/>
+     <addaction name="separator"/>
+-    <addaction name="actionViewLogsFolder"/>
+    </widget>
+    <widget class="QMenu" name="accountsMenu">
+     <property name="title">
+@@ -222,7 +221,6 @@
+     </property>
+     <addaction name="actionClearMetadata"/>
+     <addaction name="actionReportBug"/>
+-       <addaction name="actionViewLog"/>
+     <addaction name="actionAddToPATH"/>
+     <addaction name="separator"/>
+     <addaction name="actionTELEGRAM"/>
+@@ -585,17 +583,6 @@
+     <string>Open the instance icons folder in a file browser.</string>
+    </property>
+   </action>
+-  <action name="actionViewLogsFolder">
+-   <property name="icon">
+-    <iconset theme="viewfolder"/>
+-   </property>
+-   <property name="text">
+-    <string>Logs</string>
+-   </property>
+-   <property name="toolTip">
+-    <string>Open the logs folder in a file browser.</string>
+-   </property>
+-  </action>
+   <action name="actionChangeTheme">
+    <property name="text">
+     <string>Themes</string>
+@@ -669,19 +656,6 @@
+    <property name="toolTip">
+     <string>Clear cached metadata</string>
+    </property>
+-  </action>
+-     <action name="actionViewLog">
+-         <property name="icon">
+-             <iconset theme="log">
+-                 <normaloff>.</normaloff>.
+-             </iconset>
+-         </property>
+-         <property name="text">
+-             <string>View logs</string>
+-         </property>
+-         <property name="toolTip">
+-             <string>View current and previous launcher logs</string>
+-   </property>
+   </action>
+   <action name="actionAddToPATH">
+    <property name="icon">
+diff --git a/launcher/ui/ViewLogWindow.cpp b/launcher/ui/ViewLogWindow.cpp
+deleted file mode 100644
+index 9d7d7821f..000000000
+--- a/launcher/ui/ViewLogWindow.cpp
++++ /dev/null
+@@ -1,26 +0,0 @@
+-#include <QCloseEvent>
+-
+-#include "ViewLogWindow.h"
+-
+-#include "ui/pages/instance/OtherLogsPage.h"
+-
+-ViewLogWindow::ViewLogWindow(QWidget* parent)
+-    : QMainWindow(parent), m_page(new OtherLogsPage("launcher-logs", tr("Launcher Logs"), "Launcher-Logs", nullptr, parent))
+-{
+-    setAttribute(Qt::WA_DeleteOnClose);
+-    setWindowIcon(QIcon::fromTheme("log"));
+-    setWindowTitle(tr("View Launcher Logs"));
+-    setCentralWidget(m_page);
+-    setMinimumSize(m_page->size());
+-    setContentsMargins(6, 6, 0, 6);  // the "Other Logs" instance page has 6px padding on the right,
+-                                     // to have equal padding in all directions in the dialog we add it to all other sides.
+-    m_page->opened();
+-    show();
+-}
+-
+-void ViewLogWindow::closeEvent(QCloseEvent* event)
+-{
+-    m_page->closed();
+-    emit isClosing();
+-    event->accept();
+-}
+diff --git a/launcher/ui/ViewLogWindow.h b/launcher/ui/ViewLogWindow.h
+deleted file mode 100644
+index bb10683aa..000000000
+--- a/launcher/ui/ViewLogWindow.h
++++ /dev/null
+@@ -1,23 +0,0 @@
+-#pragma once
+-
+-#include <QMainWindow>
+-
+-#include "Application.h"
+-
+-class OtherLogsPage;
+-
+-class ViewLogWindow : public QMainWindow {
+-    Q_OBJECT
+-
+-   public:
+-    explicit ViewLogWindow(QWidget* parent = nullptr);
+-
+-   signals:
+-    void isClosing();
+-
+-   protected:
+-    void closeEvent(QCloseEvent*) override;
+-
+-   private:
+-    OtherLogsPage* m_page;
+-};
+diff --git a/launcher/updater/PrismExternalUpdater.cpp b/launcher/updater/PrismExternalUpdater.cpp
+index 00f8404cf..9e7ef713d 100644
+--- a/launcher/updater/PrismExternalUpdater.cpp
++++ b/launcher/updater/PrismExternalUpdater.cpp
+@@ -116,7 +116,7 @@ void PrismExternalUpdater::checkForUpdates(bool triggeredByUser) const
+     exeName = QString("bin/%1").arg(exeName);
+ #endif
+ 
+-    QStringList args = { "--check-only", "--dir", priv->dataDir.absolutePath(), "--debug" };
++    QStringList args = { "--check-only", "--dir", priv->dataDir.absolutePath() };
+     if (priv->allowBeta) {
+         args.append("--pre-release");
+     }
+diff --git a/launcher/updater/prismupdater/PrismUpdater.cpp b/launcher/updater/prismupdater/PrismUpdater.cpp
+index 7e12f6d1c..dab7c02b3 100644
+--- a/launcher/updater/prismupdater/PrismUpdater.cpp
++++ b/launcher/updater/prismupdater/PrismUpdater.cpp
+@@ -86,24 +86,6 @@ bool versionLess(const Version& lhs, const Version& rhs)
+ }
+ }  // namespace
+ 
+-/** output to the log file */
+-void appDebugOutput(QtMsgType type, const QMessageLogContext& context, const QString& msg)
+-{
+-    static std::mutex loggerMutex;
+-    const std::lock_guard<std::mutex> lock(loggerMutex);  // synchronized, QFile logFile is not thread-safe
+-
+-    QString out = qFormatLogMessage(type, context, msg);
+-    out += QChar::LineFeed;
+-
+-    PrismUpdaterApp* app = static_cast<PrismUpdaterApp*>(QCoreApplication::instance());
+-    app->logFile->write(out.toUtf8());
+-    app->logFile->flush();
+-    if (app->logToConsole) {
+-        QTextStream(stderr) << out.toLocal8Bit();
+-        fflush(stderr);
+-    }
+-}
+-
+ PrismUpdaterApp::PrismUpdaterApp(int& argc, char** argv) : QApplication(argc, argv)
+ {
+     setOrganizationName(BuildConfig.LAUNCHER_NAME);
+@@ -127,7 +109,6 @@ PrismUpdaterApp::PrismUpdaterApp(int& argc, char** argv) : QApplication(argc, ar
+           { { "p", "pre-release" }, tr("Allow updating to pre-release releases") },
+           { { "F", "force" }, tr("Force an update, even if one is not needed.") },
+           { { "l", "list" }, tr("List available releases.") },
+-          { "debug", tr("Log debug to console.") },
+           { { "S", "select-ui" }, tr("Select the version to install with a GUI.") },
+           { { "D", "allow-downgrade" }, tr("Allow the updater to downgrade to previous versions.") } });
+ 
+@@ -135,9 +116,6 @@ PrismUpdaterApp::PrismUpdaterApp(int& argc, char** argv) : QApplication(argc, ar
+     parser.addVersionOption();
+     parser.process(arguments());
+ 
+-    logToConsole = parser.isSet("debug");
+-
+-    QString origCwdPath = QDir::currentPath();
+     QString binPath = applicationDirPath();
+ 
+     {  // find data director
+@@ -155,13 +133,11 @@ PrismUpdaterApp::PrismUpdaterApp(int& argc, char** argv) : QApplication(argc, ar
+ #endif
+     }
+ 
+-    QString adjustedBy;
+     // change folder
+     QString dirParam = parser.value("dir");
+     if (!dirParam.isEmpty()) {
+         // the dir param. it makes prism launcher data path point to whatever the user specified
+         // on command line
+-        adjustedBy = "Command line";
+         m_dataPath = dirParam;
+ #ifndef Q_OS_MACOS
+         if (QDir(FS::PathCombine(m_rootPath, "UserData")).exists()) {
+@@ -174,7 +150,6 @@ PrismUpdaterApp::PrismUpdaterApp(int& argc, char** argv) : QApplication(argc, ar
+     } else if (auto dataDirEnv =
+                    QProcessEnvironment::systemEnvironment().value(QString("%1_DATA_DIR").arg(BuildConfig.LAUNCHER_NAME.toUpper()));
+                !dataDirEnv.isEmpty()) {
+-        adjustedBy = "System environment";
+         m_dataPath = dataDirEnv;
+ #ifndef Q_OS_MACOS
+         if (QFile::exists(FS::PathCombine(m_rootPath, "portable.txt"))) {
+@@ -184,129 +159,18 @@ PrismUpdaterApp::PrismUpdaterApp(int& argc, char** argv) : QApplication(argc, ar
+     } else {
+         QDir foo(FS::PathCombine(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation), ".."));
+         m_dataPath = foo.absolutePath();
+-        adjustedBy = "Persistent data path";
+ 
+ #ifndef Q_OS_MACOS
+         if (auto portableUserData = FS::PathCombine(m_rootPath, "UserData"); QDir(portableUserData).exists()) {
+             m_dataPath = portableUserData;
+-            adjustedBy = "Portable user data path";
+             m_isPortable = true;
+         } else if (QFile::exists(FS::PathCombine(m_rootPath, "portable.txt"))) {
+             m_dataPath = m_rootPath;
+-            adjustedBy = "Portable data path";
+             m_isPortable = true;
+         }
+ #endif
+     }
+ 
+-    m_updateLogPath = FS::PathCombine(m_dataPath, "logs", "prism_launcher_update.log");
+-
+-    {  // setup logging
+-        FS::ensureFolderPathExists(FS::PathCombine(m_dataPath, "logs"));
+-        static const QString baseLogFile = BuildConfig.LAUNCHER_NAME + "Updater" + (m_checkOnly ? "-CheckOnly" : "") + "-%0.log";
+-        static const QString logBase = FS::PathCombine(m_dataPath, "logs", baseLogFile);
+-
+-        if (FS::ensureFolderPathExists("logs")) {  // enough history to track both launches of the updater during a portable install
+-            FS::move(logBase.arg(1), logBase.arg(2));
+-            FS::move(logBase.arg(0), logBase.arg(1));
+-        }
+-
+-        logFile = std::unique_ptr<QFile>(new QFile(logBase.arg(0)));
+-        if (!logFile->open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate)) {
+-            showFatalErrorMessage(tr("The launcher data folder is not writable!"),
+-                                  tr("The updater couldn't create a log file - %1.\n"
+-                                     "\n"
+-                                     "Make sure you have write permissions to the data folder.\n"
+-                                     "(%2)\n"
+-                                     "\n"
+-                                     "The updater cannot continue until you fix this problem.")
+-                                      .arg(logFile->errorString())
+-                                      .arg(m_dataPath));
+-            return;
+-        }
+-        qInstallMessageHandler(appDebugOutput);
+-
+-        qSetMessagePattern(
+-            "%{time process}"
+-            " "
+-            "%{if-debug}D%{endif}"
+-            "%{if-info}I%{endif}"
+-            "%{if-warning}W%{endif}"
+-            "%{if-critical}C%{endif}"
+-            "%{if-fatal}F%{endif}"
+-            " "
+-            "|"
+-            " "
+-            "%{if-category}[%{category}]: %{endif}"
+-            "%{message}");
+-
+-        bool foundLoggingRules = false;
+-
+-        auto logRulesFile = QStringLiteral("qtlogging.ini");
+-        auto logRulesPath = FS::PathCombine(m_dataPath, logRulesFile);
+-
+-        qDebug() << "Testing" << logRulesPath << "...";
+-        foundLoggingRules = QFile::exists(logRulesPath);
+-
+-        // search the dataPath()
+-        // seach app data standard path
+-        if (!foundLoggingRules && !isPortable() && dirParam.isEmpty()) {
+-            logRulesPath = QStandardPaths::locate(QStandardPaths::AppDataLocation, FS::PathCombine("..", logRulesFile));
+-            if (!logRulesPath.isEmpty()) {
+-                qDebug() << "Found" << logRulesPath << "...";
+-                foundLoggingRules = true;
+-            }
+-        }
+-        // seach root path
+-        if (!foundLoggingRules) {
+-            logRulesPath = FS::PathCombine(m_rootPath, logRulesFile);
+-            qDebug() << "Testing" << logRulesPath << "...";
+-            foundLoggingRules = QFile::exists(logRulesPath);
+-        }
+-
+-        if (foundLoggingRules) {
+-            // load and set logging rules
+-            qDebug() << "Loading logging rules from:" << logRulesPath;
+-            QSettings loggingRules(logRulesPath, QSettings::IniFormat);
+-            loggingRules.beginGroup("Rules");
+-            QStringList rule_names = loggingRules.childKeys();
+-            QStringList rules;
+-            qDebug() << "Setting log rules:";
+-            for (auto rule_name : rule_names) {
+-                auto rule = QString("%1=%2").arg(rule_name).arg(loggingRules.value(rule_name).toString());
+-                rules.append(rule);
+-                qDebug() << "    " << rule;
+-            }
+-            auto rules_str = rules.join("\n");
+-            QLoggingCategory::setFilterRules(rules_str);
+-        }
+-
+-        qDebug() << "<> Log initialized.";
+-    }
+-
+-    {  // log debug program info
+-        qDebug() << qPrintable(BuildConfig.LAUNCHER_DISPLAYNAME + " Updater, " +
+-                               QString(BuildConfig.LAUNCHER_COPYRIGHT).replace("\n", ", "));
+-        qDebug() << "Version                    :" << BuildConfig.printableVersionString();
+-        qDebug() << "Git commit                 :" << BuildConfig.GIT_COMMIT;
+-        qDebug() << "Git refspec                :" << BuildConfig.GIT_REFSPEC;
+-        qDebug() << "Compiled for               :" << BuildConfig.systemID();
+-        qDebug() << "Compiled by                :" << BuildConfig.compilerID();
+-        qDebug() << "Build Artifact             :" << BuildConfig.BUILD_ARTIFACT;
+-        if (adjustedBy.size()) {
+-            qDebug() << "Data dir before adjustment :" << origCwdPath;
+-            qDebug() << "Data dir after adjustment  :" << m_dataPath;
+-            qDebug() << "Adjusted by                :" << adjustedBy;
+-        } else {
+-            qDebug() << "Data dir                   :" << QDir::currentPath();
+-        }
+-        qDebug() << "Work dir                   :" << QDir::currentPath();
+-        qDebug() << "Binary path                :" << binPath;
+-        qDebug() << "Application root path      :" << m_rootPath;
+-        qDebug() << "Portable install           :" << m_isPortable;
+-        qDebug() << "<> Paths set.";
+-    }
+-
+     {  // network
+         m_network = std::make_unique<QNetworkAccessManager>();
+         qDebug() << "Detecting proxy settings...";
+@@ -392,13 +256,6 @@ PrismUpdaterApp::PrismUpdaterApp(int& argc, char** argv) : QApplication(argc, ar
+     }
+ }
+ 
+-PrismUpdaterApp::~PrismUpdaterApp()
+-{
+-    qDebug() << "updater shutting down";
+-    // Shut down logger by setting the logger function to nothing
+-    qInstallMessageHandler(nullptr);
+-}
+-
+ void PrismUpdaterApp::fail(const QString& reason)
+ {
+     qCritical() << qPrintable(reason);
+@@ -521,9 +378,7 @@ void PrismUpdaterApp::run()
+ 
+ void PrismUpdaterApp::moveAndFinishUpdate(QDir target)
+ {
+-    logUpdate("Finishing update process");
+ 
+-    logUpdate("Waiting 2 seconds for resources to free");
+     this->thread()->sleep(2);
+ 
+     auto manifest_path = FS::PathCombine(m_rootPath, "manifest.txt");
+@@ -534,7 +389,6 @@ void PrismUpdaterApp::moveAndFinishUpdate(QDir target)
+     QStringList file_list;
+     if (manifest.isFile()) {
+         // load manifest from file
+-        logUpdate(tr("Reading manifest from %1").arg(manifest.absoluteFilePath()));
+         try {
+             auto contents = QString::fromUtf8(FS::read(manifest.absoluteFilePath()));
+             auto files = contents.split('\n');
+@@ -546,13 +400,11 @@ void PrismUpdaterApp::moveAndFinishUpdate(QDir target)
+     }
+ 
+     if (file_list.isEmpty()) {
+-        logUpdate(tr("Manifest empty, making best guess of the directory contents of %1").arg(m_rootPath));
+         auto entries = target.entryInfoList(QDir::NoDotAndDotDot | QDir::Files | QDir::Dirs);
+         for (auto entry : entries) {
+             file_list.append(entry.fileName());
+         }
+     }
+-    logUpdate(tr("Installing the following to %1 :\n %2").arg(target.absolutePath()).arg(file_list.join(",\n  ")));
+ 
+     bool error = false;
+ 
+@@ -563,16 +415,13 @@ void PrismUpdaterApp::moveAndFinishUpdate(QDir target)
+     progress.show();
+     QCoreApplication::processEvents();
+ 
+-    logUpdate(tr("Installing from %1").arg(m_rootPath));
+ 
+     auto copy = [this, app_dir, target](QString to_install_file) {
+         auto rel_path = app_dir.relativeFilePath(to_install_file);
+         auto install_path = FS::PathCombine(target.absolutePath(), rel_path);
+-        logUpdate(tr("Installing %1 from %2").arg(install_path).arg(to_install_file));
+         FS::ensureFilePathExists(install_path);
+         auto result = FS::copy(to_install_file, install_path).overwrite(true)();
+         if (!result) {
+-            logUpdate(tr("Failed copy %1 to %2").arg(to_install_file).arg(install_path));
+             return true;
+         }
+         return false;
+@@ -587,7 +436,6 @@ void PrismUpdaterApp::moveAndFinishUpdate(QDir target)
+             if (auto file_info = QFileInfo(FS::PathCombine(m_rootPath, glob)); file_info.exists()) {
+                 error |= copy(file_info.absoluteFilePath());
+             } else {
+-                logUpdate(tr("File doesn't exist, ignoring: %1").arg(FS::PathCombine(m_rootPath, glob)));
+             }
+         } else {
+             while (iter.hasNext()) {
+@@ -600,13 +448,11 @@ void PrismUpdaterApp::moveAndFinishUpdate(QDir target)
+     QCoreApplication::processEvents();
+ 
+     if (error) {
+-        logUpdate(tr("There were errors installing the update."));
+         auto fail_marker = FS::PathCombine(m_dataPath, ".prism_launcher_update.fail");
+-        FS::copy(m_updateLogPath, fail_marker).overwrite(true)();
++        FS::write(fail_marker, QByteArrayLiteral("The update could not copy all required files.\n"));
+     } else {
+-        logUpdate(tr("Update succeed."));
+         auto success_marker = FS::PathCombine(m_dataPath, ".prism_launcher_update.success");
+-        FS::copy(m_updateLogPath, success_marker).overwrite(true)();
++        FS::write(success_marker, QByteArrayLiteral("The update completed.\n"));
+     }
+     auto update_lock_path = FS::PathCombine(m_dataPath, ".prism_launcher_update.lock");
+     FS::deletePath(update_lock_path);
+@@ -822,17 +668,6 @@ bool PrismUpdaterApp::callAppImageUpdate()
+     return result;
+ }
+ 
+-void PrismUpdaterApp::clearUpdateLog()
+-{
+-    FS::deletePath(m_updateLogPath);
+-}
+-
+-void PrismUpdaterApp::logUpdate(const QString& msg)
+-{
+-    qDebug() << qUtf8Printable(msg);
+-    FS::append(m_updateLogPath, QStringLiteral("%1\n").arg(msg).toUtf8());
+-}
+-
+ std::tuple<QDateTime, QString, QString, QString, QString> read_lock_File(const QString& path)
+ {
+     auto contents = QString(FS::read(path));
+@@ -896,14 +731,9 @@ void PrismUpdaterApp::performInstall(QFileInfo file)
+                "\n"
+                "This likely means that a previous update attempt failed. Please ensure your installation is in working order before "
+                "proceeding.\n"
+-               "Check the Prism Launcher updater log at: \n"
+-               "%7\n"
+-               "for details on the last update attempt.\n"
+-               "\n"
+                "To overwrite this lock and proceed with this update anyway, select \"Ignore\" below.")
+                 .arg(update_lock_path)
+-                .arg(timestamp.toString(Qt::ISODate), from, to, target, data_path)
+-                .arg(m_updateLogPath);
++                .arg(timestamp.toString(Qt::ISODate), from, to, target, data_path);
+         QMessageBox msgBox;
+         msgBox.setText(msg);
+         msgBox.setInformativeText(infoMsg);
+@@ -920,18 +750,14 @@ void PrismUpdaterApp::performInstall(QFileInfo file)
+                 return showFatalErrorMessage(tr("Update Aborted"), tr("The update attempt was aborted"));
+         }
+     }
+-    clearUpdateLog();
+ 
+     auto changelog_path = FS::PathCombine(m_dataPath, ".prism_launcher_update.changelog");
+     FS::write(changelog_path, m_install_release.body.toUtf8());
+ 
+-    logUpdate(tr("Updating from %1 to %2").arg(m_prismVersion).arg(m_install_release.tag_name));
+     if (m_isPortable || file.fileName().endsWith(".zip") || file.fileName().endsWith(".tar.gz")) {
+         write_lock_file(update_lock_path, QDateTime::currentDateTime(), m_prismVersion, m_install_release.tag_name, m_rootPath, m_dataPath);
+-        logUpdate(tr("Updating portable install at %1").arg(m_rootPath));
+         unpackAndInstall(file);
+     } else {
+-        logUpdate(tr("Running installer file at %1").arg(file.absoluteFilePath()));
+         QProcess proc = QProcess();
+ #if defined Q_OS_WIN
+         auto env = QProcessEnvironment::systemEnvironment();
+@@ -940,14 +766,12 @@ void PrismUpdaterApp::performInstall(QFileInfo file)
+ #endif
+         proc.setProgram(file.absoluteFilePath());
+         bool result = proc.startDetached();
+-        logUpdate(tr("Process start result: %1").arg(result ? tr("yes") : tr("no")));
+         exit(result ? 0 : 1);
+     }
+ }
+ 
+ void PrismUpdaterApp::unpackAndInstall(QFileInfo archive)
+ {
+-    logUpdate(tr("Backing up install"));
+     backupAppDir();
+ 
+     if (auto loc = unpackArchive(archive)) {
+@@ -968,9 +792,7 @@ void PrismUpdaterApp::unpackAndInstall(QFileInfo archive)
+ #endif
+ 
+         auto new_updater_path = loc.value().absoluteFilePath(exe_name);
+-        logUpdate(tr("Starting new updater at '%1'").arg(new_updater_path));
+         if (!proc.startDetached(new_updater_path, { "-d", m_dataPath }, loc.value().absolutePath())) {
+-            logUpdate(tr("Failed to launch '%1' %2").arg(new_updater_path).arg(proc.errorString()));
+             return exit(10);
+         }
+         return exit();  // up to the new updater now
+@@ -987,7 +809,6 @@ void PrismUpdaterApp::backupAppDir()
+     if (manifest.isFile()) {
+         // load manifest from file
+ 
+-        logUpdate(tr("Reading manifest from %1").arg(manifest.absoluteFilePath()));
+         try {
+             auto contents = QString::fromUtf8(FS::read(manifest.absoluteFilePath()));
+             auto files = contents.split('\n');
+@@ -1008,7 +829,6 @@ void PrismUpdaterApp::backupAppDir()
+                 "prismlauncher.exe",
+                 "prismlauncher_filelink.exe",
+                 "prismlauncher_updater.exe",
+-                "qtlogging.ini",
+                 "imageformats",
+                 "iconengines",
+                 "platforms",
+@@ -1018,9 +838,7 @@ void PrismUpdaterApp::backupAppDir()
+                 "Qt*.dll",
+             });
+         }
+-        logUpdate("manifest.txt empty or missing. making best guess at files to back up.");
+     }
+-    logUpdate(tr("Backing up:\n  %1").arg(file_list.join(",\n  ")));
+     static const QRegularExpression s_replaceRegex("[" + QRegularExpression::escape("\\/:*?\"<>|") + "]");
+     auto app_dir = QDir(m_rootPath);
+     auto backup_dir =
+@@ -1037,19 +855,15 @@ void PrismUpdaterApp::backupAppDir()
+     progress.show();
+     QCoreApplication::processEvents();
+ 
+-    logUpdate(tr("Backing up install at %1").arg(m_rootPath));
+ 
+     auto copy = [this, app_dir, backup_dir](QString to_bak_file) {
+         auto rel_path = app_dir.relativeFilePath(to_bak_file);
+         auto bak_path = FS::PathCombine(backup_dir, rel_path);
+-        logUpdate(tr("Backing up and then removing %1").arg(to_bak_file));
+         FS::ensureFilePathExists(bak_path);
+         auto result = FS::copy(to_bak_file, bak_path).overwrite(true)();
+         if (!result) {
+-            logUpdate(tr("Failed to backup %1 to %2").arg(to_bak_file).arg(bak_path));
+         } else {
+             if (!FS::deletePath(to_bak_file))
+-                logUpdate(tr("Failed to remove %1").arg(to_bak_file));
+         }
+     };
+ 
+@@ -1062,7 +876,6 @@ void PrismUpdaterApp::backupAppDir()
+             if (auto file_info = QFileInfo(FS::PathCombine(app_dir.absolutePath(), glob)); file_info.exists()) {
+                 copy(file_info.absoluteFilePath());
+             } else {
+-                logUpdate(tr("File doesn't exist, ignoring: %1").arg(FS::PathCombine(app_dir.absolutePath(), glob)));
+             }
+         } else {
+             while (iter.hasNext()) {
+@@ -1083,9 +896,7 @@ std::optional<QDir> PrismUpdaterApp::unpackArchive(QFileInfo archive)
+ 
+     auto result = MMCZip::extractDir(archive.absoluteFilePath(), tmp_extract_dir.absolutePath());
+     if (result) {
+-        logUpdate(tr("Extracted the following to \"%1\":\n  %2").arg(tmp_extract_dir.absolutePath()).arg(result->join("\n  ")));
+     } else {
+-        logUpdate(tr("Failed to extract %1 to %2").arg(archive.absoluteFilePath()).arg(tmp_extract_dir.absolutePath()));
+         showFatalErrorMessage("Failed to extract archive",
+                               tr("Failed to extract %1 to %2").arg(archive.absoluteFilePath()).arg(tmp_extract_dir.absolutePath()));
+         return std::nullopt;
+diff --git a/launcher/updater/prismupdater/PrismUpdater.h b/launcher/updater/prismupdater/PrismUpdater.h
+index 5f4baec64..fc69cfd89 100644
+--- a/launcher/updater/prismupdater/PrismUpdater.h
++++ b/launcher/updater/prismupdater/PrismUpdater.h
+@@ -50,7 +50,6 @@ class PrismUpdaterApp : public QApplication {
+    public:
+     enum Status { Starting, Failed, Succeeded, Initialized, Aborted };
+     PrismUpdaterApp(int& argc, char** argv);
+-    virtual ~PrismUpdaterApp();
+     void loadReleaseList();
+     void run();
+     Status status() const { return m_status; }
+@@ -95,8 +94,6 @@ class PrismUpdaterApp : public QApplication {
+ 
+     bool isPortable() { return m_isPortable; }
+ 
+-    void clearUpdateLog();
+-    void logUpdate(const QString& msg);
+ 
+     QString m_rootPath;
+     QString m_dataPath;
+@@ -114,7 +111,6 @@ class PrismUpdaterApp : public QApplication {
+     bool m_allowDowngrade;
+     bool m_allowPreRelease;
+ 
+-    QString m_updateLogPath;
+ 
+     QString m_prismBinaryName;
+     QString m_prismVersion;
+@@ -133,8 +129,6 @@ class PrismUpdaterApp : public QApplication {
+     QList<GitHubRelease> m_releases;
+ 
+    public:
+-    std::unique_ptr<QFile> logFile;
+-    bool logToConsole = false;
+ 
+ #if defined Q_OS_WIN32
+     // used on Windows to attach the standard IO streams
+diff --git a/launcher/updater/prismupdater/updater_main.cpp b/launcher/updater/prismupdater/updater_main.cpp
+index ddc38d5cd..bc88d4091 100644
+--- a/launcher/updater/prismupdater/updater_main.cpp
++++ b/launcher/updater/prismupdater/updater_main.cpp
+@@ -20,6 +20,8 @@
+  *
+  */
+ 
++#include <QLoggingCategory>
++
+ #include "PrismUpdater.h"
+ 
+ #if defined Q_OS_WIN32
+@@ -33,6 +35,7 @@ int main(int argc, char* argv[])
+     console::WindowsConsoleGuard _consoleGuard;
+ #endif
+ 
++    QLoggingCategory::setFilterRules(QStringLiteral("*.debug=false\n*.info=false"));
+     PrismUpdaterApp wUpApp(argc, argv);
+ 
+     switch (wUpApp.status()) {
+diff --git a/program_info/win_install.nsi.in b/program_info/win_install.nsi.in
+index 1e0a0b28c..28fe9d717 100644
+--- a/program_info/win_install.nsi.in
++++ b/program_info/win_install.nsi.in
+@@ -378,7 +378,6 @@ Section "@Launcher_DisplayName@"
+   File "@Launcher_APP_BINARY_NAME@_filelink.exe"
+   File "@Launcher_APP_BINARY_NAME@_updater.exe"
+   File "qt.conf"
+-  File "qtlogging.ini"
+   File *.dll
+   File /r "iconengines"
+   File /r "imageformats"

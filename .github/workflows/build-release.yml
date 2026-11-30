@@ -1,0 +1,195 @@
+name: Validate and package Freesm stable
+run-name: Freesm ${{ inputs.release_id }}:${{ inputs.commit }} ${{ inputs.mode }} ${{ inputs.tag }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Use retry for an unpublished stable release or rebuild for an artifact only.
+        type: choice
+        options: [rebuild, retry, auto]
+        default: rebuild
+      tag:
+        description: Optional official stable tag for a manual rebuild.
+        type: string
+      release_id:
+        description: Official release ID supplied by the checker.
+        type: string
+      commit:
+        description: Verified upstream commit supplied by the checker.
+        type: string
+
+concurrency:
+  group: freesm-stable-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    if: github.repository == 'GraderGamer2/Freesm-without-launcher-logging' && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+      publish: ${{ steps.plan.outputs.publish }}
+      tag: ${{ steps.plan.outputs.tag }}
+      id: ${{ steps.plan.outputs.release_id }}
+      commit: ${{ steps.plan.outputs.commit }}
+      tag_object: ${{ steps.plan.outputs.tag_object }}
+      previous: ${{ steps.plan.outputs.previous }}
+      published_at: ${{ steps.plan.outputs.published_at }}
+      upstream_size: ${{ steps.plan.outputs.upstream_size }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Confirm the release identity and prior attempts
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ inputs.mode }}
+          TAG: ${{ inputs.tag }}
+          RELEASE_ID: ${{ inputs.release_id }}
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          python3 scripts/release.py plan --mode "$MODE" --tag "$TAG" --release-id "$RELEASE_ID" \
+            --commit "$COMMIT" --run-number "$GITHUB_RUN_NUMBER"
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    env:
+      UPSTREAM_TAG: ${{ needs.plan.outputs.tag }}
+      UPSTREAM_RELEASE_ID: ${{ needs.plan.outputs.id }}
+      UPSTREAM_COMMIT: ${{ needs.plan.outputs.commit }}
+      UPSTREAM_TAG_OBJECT: ${{ needs.plan.outputs.tag_object }}
+      UPSTREAM_PREVIOUS: ${{ needs.plan.outputs.previous }}
+      UPSTREAM_SIZE: ${{ needs.plan.outputs.upstream_size }}
+      QT_VERSION: '6.10.2'
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+    outputs:
+      gate: ${{ steps.source.outcome == 'failure' && 'source' || steps.audit.outcome == 'failure' && 'audit' || 'build' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Verify source and pinned dependency
+        id: source
+        run: bash scripts/prepare.sh "$UPSTREAM_TAG" "$UPSTREAM_COMMIT" "$UPSTREAM_TAG_OBJECT" "$UPSTREAM_PREVIOUS" "$RUNNER_TEMP/freesm" source
+      - name: Audit and apply the maintained patches
+        id: audit
+        run: |
+          python3 -m unittest discover -s tests -v
+          bash scripts/prepare.sh "$UPSTREAM_TAG" "$UPSTREAM_COMMIT" "$UPSTREAM_TAG_OBJECT" "$UPSTREAM_PREVIOUS" "$RUNNER_TEMP/freesm" audit
+      - name: Keep audit findings for a blocked release
+        if: ${{ failure() && steps.audit.outcome == 'failure' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: freesm-audit
+          path: ${{ runner.temp }}/freesm/audit-report.json
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Install the native toolchain and host dependencies
+        run: |
+          sudo apt-get -q update
+          sudo apt-get -qy install ninja-build ccache extra-cmake-modules pkg-config scdoc cmark \
+            gamemode-dev libarchive-dev libcmark-dev libqrencode-dev zlib1g-dev libxcb-cursor-dev \
+            libtomlplusplus-dev libxkbcommon-dev libopengl-dev strace openjdk-17-jdk-headless \
+            squashfs-tools zsync libfuse2t64 appstream
+          echo "JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64" >> "$GITHUB_ENV"
+          echo "/usr/lib/jvm/java-17-openjdk-amd64/bin" >> "$GITHUB_PATH"
+      - name: Install pinned Qt
+        uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06
+        with:
+          version: '6.10.2'
+          aqtversion: '==3.3.0'
+          modules: qtimageformats qtnetworkauth
+          cache: true
+      - name: Identify the cache toolchain
+        id: cache
+        run: |
+          compiler="$(gcc -dumpfullversion)"
+          key="$(sha256sum scripts/build.sh policy/appimage-tools.tsv | sha256sum | cut -c1-16)"
+          echo "prefix=ubuntu-24.04-x64-gcc-$compiler-qt-$QT_VERSION-$key" >> "$GITHUB_OUTPUT"
+      - name: Cache compatible compile objects
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: freesm-${{ steps.cache.outputs.prefix }}-${{ needs.plan.outputs.commit }}-${{ hashFiles('patches/**') }}
+          restore-keys: freesm-${{ steps.cache.outputs.prefix }}-
+      - name: Compile, test and package AppImage
+        run: |
+          export QT_PLUGIN_PATH="$QT_ROOT_DIR/plugins"
+          bash scripts/build.sh "$RUNNER_TEMP/freesm"
+      - name: Store verified assets
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: freesm-verified
+          path: |
+            ${{ runner.temp }}/freesm/release/*.AppImage
+            ${{ runner.temp }}/freesm/release/*.zsync
+            ${{ runner.temp }}/freesm/release/SHA256SUMS
+            ${{ runner.temp }}/freesm/release/build-info.json
+            ${{ runner.temp }}/freesm/release/freesm-source.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  publish:
+    needs: [plan, build]
+    if: needs.plan.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: freesm-verified
+          path: assets
+      - name: Publish tested AppImage and corresponding source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM_TAG: ${{ needs.plan.outputs.tag }}
+          UPSTREAM_RELEASE_ID: ${{ needs.plan.outputs.id }}
+          UPSTREAM_COMMIT: ${{ needs.plan.outputs.commit }}
+          UPSTREAM_TAG_OBJECT: ${{ needs.plan.outputs.tag_object }}
+          UPSTREAM_PUBLISHED_AT: ${{ needs.plan.outputs.published_at }}
+          UPSTREAM_SIZE: ${{ needs.plan.outputs.upstream_size }}
+        run: python3 scripts/publish.py assets
+
+  report:
+    needs: [plan, build, publish]
+    if: ${{ always() && needs.plan.outputs.publish == 'true' && (needs.build.result == 'failure' || needs.publish.result == 'failure') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: needs.build.outputs.gate == 'audit'
+        continue-on-error: true
+        with:
+          name: freesm-audit
+          path: findings
+      - name: Report a new blocking failure
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          IDENTITY: ${{ needs.plan.outputs.id }}:${{ needs.plan.outputs.commit }}
+          GATE: ${{ needs.publish.result == 'failure' && 'publish' || needs.build.outputs.gate || 'build' }}
+        run: python3 scripts/release.py report "$TAG" "$IDENTITY" "$GATE" "$GITHUB_RUN_ID" --findings findings/audit-report.json
