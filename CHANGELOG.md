@@ -1,6 +1,8 @@
 # Fork changelog
 
-## Prepared for the next upstream stable release
+## 2.3.2-fork-510f50889910
+
+The published Linux x86-64 AppImage is 57,708,856 bytes and passed all 23 launcher tests and the packaged runtime checks. [Release and build metadata](https://github.com/GraderGamer2/Freesm-without-launcher-logging/releases/tag/2.3.2-fork-510f50889910)
 
 - Removed catpack settings, menus, animation playback and bundled backgrounds. Removed the snow effect and disabled Qt widget effects and animated progress indicators.
 - Fixed the launcher locale to American English and removed language selection and translation downloads.

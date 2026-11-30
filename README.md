@@ -1,12 +1,16 @@
-# Freesm Launcher without launcher logging
+# Freesm Launcher personal fork
 
-Unofficial personal fork of [Freesm Launcher](https://github.com/FreesmTeam/FreesmLauncher) for Debian 13 and the Ryzen 7 7735HS. Builds target Linux x86-64 and Zen 3. Minecraft retains its console, game logs, and crash reports.
+Unofficial [Freesm Launcher](https://github.com/FreesmTeam/FreesmLauncher) AppImage for Debian 13 and the Ryzen 7 7735HS. Builds target Linux x86-64 and Zen 3. Download the AppImage manually from [GitHub Releases](https://github.com/GraderGamer2/Freesm-without-launcher-logging/releases/latest).
 
-Launcher-managed data defaults to `~/.freesm_launcher/`. The launcher offers to copy an existing Freesm installation on first start. See [maintenance and data migration](README.md#data-and-migration) for supported paths and manual migration.
+## Changes applied to every release build
 
-The GitHub repository holds a patch series and the release machinery. Each binary release includes the exact patched source, GitHub release identity, checksums, and build verification metadata.
+- Remove launcher diagnostic logging, log files, and the launcher log viewer.
+- Remove catpacks, including backgrounds, files, folders, menus, and settings.
+- Remove the launcher updater, automatic update checks, and AppImage update metadata.
+- Use American English only. Remove the language selector and translation downloads.
+- Remove the snow effect and disable launcher UI animations, including animated progress indicators.
 
-The current source uses American English and removes cat backgrounds, the snow effect, and launcher UI animations. Download new AppImages manually from [GitHub Releases](https://github.com/GraderGamer2/Freesm-without-launcher-logging/releases). Minecraft, mod, modpack and Java downloads continue through the launcher. The console history limit and overflow setting control how much Minecraft output the launcher displays.
+Minecraft keeps its live console, console history and overflow controls, game logs, and crash reports. Minecraft, mod, modpack, and Java downloads continue through the launcher.
 
 ## Data and migration
 
@@ -24,9 +28,9 @@ Qt IPC, the Wayland socket, OS credential services, and AppImage mounts use syst
 
 ## Release maintenance
 
-The checker runs at minutes 7 and 37 UTC. It reads the official latest published release and its signed annotated tag. It ignores builds and prereleases that GitHub has not marked stable, as well as versions older than the initial or most recently published stable release. When releases arrive close together, the official latest release takes priority. A change to an already published tag's identity is a failed check. Edits to release notes leave the release identity intact.
+GitHub Actions schedules the checker every 30 minutes, at minutes 7 and 37 UTC. It reads the official latest published release and its signed annotated tag. It ignores builds and prereleases that GitHub has not marked stable, as well as versions older than the initial or most recently published stable release. When releases arrive close together, the official latest release takes priority. A change to an already published tag's identity is a failed check. Edits to release notes leave the release identity intact.
 
-Each build applies [the patch series](patches/) and removes the known retired source and asset paths before compilation. The patched source and AppImage must pass checks for launcher diagnostics, the updater, translation catalogs, catpacks and launcher animations. An incompatible upstream change blocks publication and opens one review issue for the release.
+For a new official stable release, the build applies the full [patch series](patches/) and removes the [retired source and asset paths](policy/removed-launcher-paths.txt) before compilation. It audits the resulting source and checks the packaged AppImage before publishing. An incompatible upstream change blocks publication and opens one review issue for the release. Each GitHub release includes the patched source, upstream release identity, checksums, and build verification metadata.
 
 Actions run history tracks dispatches and completed attempts. Verified release assets and blocking issues are durable records. A failed automatic attempt does not compile again at the next check. The checker can also run manually from the default branch. Use **Validate and package Freesm stable** in `retry` mode after repairing an unpublished release. Use `rebuild` mode for a CI artifact that leaves releases intact. The default rebuild targets the official current stable tag.
 
