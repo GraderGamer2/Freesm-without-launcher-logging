@@ -58,9 +58,10 @@ class ReleaseTests(unittest.TestCase):
     @patch.object(release, "output")
     @patch.object(release, "upstream_release")
     @patch.object(release, "previous_release")
-    def test_refresh_only_current_published_revision(self, previous, upstream, output):
+    def test_refresh_with_or_without_previous_release(self, previous, upstream, output):
         previous.return_value = upstream.return_value = self.baseline
-        args = SimpleNamespace(mode="refresh", tag=self.baseline.tag, release_id="", commit="", run_number=5)
+        args = SimpleNamespace(mode="refresh", tag=self.baseline.tag, release_id="", commit="",
+                               reuse_build_run_id="", run_number=5)
         with patch.dict(os.environ, {"GITHUB_SHA": "a" * 40}):
             self.github.call.side_effect = [None, {"verification": {"verified": True}}]
             release.plan(self.github, args)
@@ -70,8 +71,62 @@ class ReleaseTests(unittest.TestCase):
             release.plan(self.github, args)
             output.assert_not_called()
             previous.return_value = None
-            with self.assertRaises(ValueError):
+            self.github.call.side_effect = [None, {"verification": {"verified": True}}]
+            release.plan(self.github, args)
+            self.assertEqual(output.call_args.kwargs["publish"], "true")
+            previous.return_value = self.next_release
+            with self.assertRaisesRegex(ValueError, "state older"):
                 release.plan(self.github, args)
+
+    def test_publication_after_previous_release_disappears(self):
+        revision = "a" * 40
+        expected = release.fork_release_tag(self.baseline, revision)
+        self.assertEqual(release.publication_tag(self.baseline, self.baseline, "refresh", revision), expected)
+        self.assertEqual(release.publication_tag(self.baseline, None, "refresh", revision), expected)
+        with self.assertRaisesRegex(ValueError, "state older"):
+            release.publication_tag(self.baseline, self.next_release, "refresh", revision)
+        with self.assertRaisesRegex(ValueError, "state published"):
+            release.publication_tag(self.baseline, self.baseline, "auto", revision)
+
+    @patch.object(release, "output")
+    @patch.object(release, "upstream_release")
+    @patch.object(release, "previous_release")
+    @patch.object(release, "reusable_build")
+    def test_publish_retry_keeps_the_tested_revision(self, build, previous, upstream, output):
+        previous.return_value = None
+        upstream.return_value = self.baseline
+        build.return_value = "b" * 40
+        args = SimpleNamespace(mode="refresh", tag=self.baseline.tag, release_id="", commit="",
+                               reuse_build_run_id="12345", run_number=5)
+        self.github.call.side_effect = [None, {"verification": {"verified": True}}]
+        with patch.dict(os.environ, {"GITHUB_SHA": "a" * 40, "GITHUB_REF_NAME": "main"}):
+            release.plan(self.github, args)
+        build.assert_called_once_with(self.github, "12345", "main")
+        result = output.call_args.kwargs
+        self.assertEqual((result["build"], result["publish"], result["fork_revision"], result["reuse_build_run_id"]),
+                         ("false", "true", "b" * 40, "12345"))
+
+    @patch.object(release.subprocess, "check_output", return_value="")
+    @patch.object(release.subprocess, "run")
+    def test_reusable_build_requires_successful_matching_build(self, git_check, git_diff):
+        build = {"path": f".github/workflows/{release.WORKFLOW}", "status": "completed",
+                 "head_repository": {"full_name": release.FORK}, "head_branch": "main", "head_sha": "b" * 40}
+        job = {"name": "build", "conclusion": "success"}
+        artifact = {"name": "freesm-verified", "expired": False}
+        self.github.call.return_value = build
+        self.github.pages.side_effect = [[job], [artifact]]
+        self.assertEqual(release.reusable_build(self.github, "12345", "main"), "b" * 40)
+        git_check.assert_called_once()
+        git_diff.return_value = "patches/0001-changed.patch\n"
+        self.github.pages.side_effect = [[job], [artifact]]
+        with self.assertRaisesRegex(ValueError, "Build inputs changed"):
+            release.reusable_build(self.github, "12345", "main")
+        self.github.pages.side_effect = [[job], [dict(artifact, expired=True)]]
+        with self.assertRaisesRegex(ValueError, "unexpired"):
+            release.reusable_build(self.github, "12345", "main")
+        self.github.pages.side_effect = [[dict(job, conclusion="failure")]]
+        with self.assertRaisesRegex(ValueError, "no successful build"):
+            release.reusable_build(self.github, "12345", "main")
 
     @patch.object(release, "upstream_release")
     @patch.object(release, "previous_release")

@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -160,6 +161,44 @@ def decision(candidate, previous):
     return "new"
 
 
+def publication_tag(candidate, previous, mode, revision):
+    state = decision(candidate, previous)
+    if mode == "refresh" and state in {"new", "published"}:
+        return fork_release_tag(candidate, revision)
+    if mode in {"auto", "retry"} and state == "new":
+        return candidate.tag
+    raise ValueError(f"Cannot publish upstream {candidate.tag} in {mode} mode with release state {state}")
+
+
+def reusable_build(api, run_id, branch):
+    if not re.fullmatch(r"[1-9][0-9]*", run_id):
+        raise ValueError("Invalid build run ID")
+    path = f"/repos/{FORK}/actions/runs/{run_id}"
+    run = api.call(path)
+    if (run["path"] != f".github/workflows/{WORKFLOW}" or run["status"] != "completed"
+            or (run["head_repository"] or {}).get("full_name") != FORK or run["head_branch"] != branch):
+        raise ValueError("A publication retry needs a completed Freesm build from this repository and branch")
+    jobs = api.pages(f"{path}/jobs", key="jobs")
+    if not any(job["name"] == "build" and job["conclusion"] == "success" for job in jobs):
+        raise ValueError("The selected run has no successful build job")
+    artifacts = [artifact for artifact in api.pages(f"{path}/artifacts", key="artifacts", name="freesm-verified")
+                 if artifact["name"] == "freesm-verified" and not artifact["expired"]]
+    if len(artifacts) != 1:
+        raise ValueError("The selected run must have one unexpired freesm-verified artifact")
+    revision = run["head_sha"]
+    if not SHA.fullmatch(revision):
+        raise ValueError("Invalid fork build revision SHA")
+    subprocess.run(["git", "merge-base", "--is-ancestor", revision, "HEAD"], cwd=ROOT, check=True)
+    changed = subprocess.check_output(
+        ["git", "diff", "--name-only", revision, "HEAD", "--", "patches", "policy", "scripts",
+         ":(exclude)policy/manual-release.json", ":(exclude)scripts/release.py", ":(exclude)scripts/publish.py"],
+        cwd=ROOT, text=True,
+    )
+    if changed:
+        raise ValueError(f"Build inputs changed since run {run_id}:\n{changed.rstrip()}")
+    return revision
+
+
 def attempted(api, identity, before=None, active_only=False):
     prefix = f"Freesm {identity} "
     for run in api.pages(f"/repos/{FORK}/actions/workflows/{WORKFLOW}/runs", key="workflow_runs"):
@@ -213,10 +252,13 @@ def plan(api, args):
             return
     if args.mode == "retry" and state != "new":
         raise ValueError("A retry requires an unpublished current stable release")
+    revision = os.environ["GITHUB_SHA"]
+    if args.reuse_build_run_id:
+        if args.mode != "refresh":
+            raise ValueError("Reuse of a verified build requires refresh mode")
+        revision = reusable_build(api, args.reuse_build_run_id, os.environ["GITHUB_REF_NAME"])
     if args.mode == "refresh":
-        if state != "published":
-            raise ValueError("A refresh requires the current upstream stable release to be published already")
-        tag = fork_release_tag(candidate, os.environ["GITHUB_SHA"])
+        tag = publication_tag(candidate, previous, args.mode, revision)
         existing = api.call(f"/repos/{FORK}/releases/tags/{quote(tag, safe='')}", missing=True)
         if existing is not None and not existing["draft"]:
             print(f"Fork revision {tag} is already published.")
@@ -224,7 +266,8 @@ def plan(api, args):
     api_commit = api.call(f"/repos/{UPSTREAM}/git/commits/{candidate.commit}")
     if not api_commit["verification"]["verified"]:
         raise ValueError("The tagged upstream commit does not have a verified signature")
-    output(build="true", publish=str(args.mode != "rebuild").lower(), tag=candidate.tag, release_id=candidate.id,
+    output(build=str(not args.reuse_build_run_id).lower(), publish=str(args.mode != "rebuild").lower(),
+           reuse_build_run_id=args.reuse_build_run_id, fork_revision=revision, tag=candidate.tag, release_id=candidate.id,
            commit=candidate.commit, tag_object=candidate.tag_object,
            previous=previous.commit if previous else BASELINE["commit"],
            published_at=candidate.published_at, upstream_size=candidate.official_image_bytes)
@@ -272,6 +315,7 @@ def main():
     plan_cmd.add_argument("--tag", default="")
     plan_cmd.add_argument("--release-id", default="")
     plan_cmd.add_argument("--commit", default="")
+    plan_cmd.add_argument("--reuse-build-run-id", default="")
     plan_cmd.add_argument("--run-number", type=int, required=True)
     report_cmd = commands.add_parser("report")
     report_cmd.add_argument("tag")
@@ -295,5 +339,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (RuntimeError, ValueError, OSError) as error:
+    except (RuntimeError, ValueError, OSError, subprocess.CalledProcessError) as error:
         sys.exit(str(error))

@@ -9,30 +9,40 @@ import sys
 import tempfile
 from urllib.parse import quote
 
-from release import FORK, GitHub, RELEASE_ASSETS, Release, STATE, decision, fork_release_tag, previous_release, upstream_release
+from release import ASSET, FORK, GitHub, RELEASE_ASSETS, Release, STATE, previous_release, publication_tag, upstream_release
 
 assets = Path(sys.argv[1]).resolve()
 if sorted(file.name for file in assets.iterdir()) != sorted(RELEASE_ASSETS):
     sys.exit("The verified artifact has unexpected or missing assets")
+checksummed = [line.split("  ", 1)[-1] for line in (assets / "SHA256SUMS").read_text().splitlines()]
+if sorted(checksummed) != sorted(set(RELEASE_ASSETS) - {"SHA256SUMS"}):
+    sys.exit("The checksum manifest does not cover exactly the verified assets")
 subprocess.run(["sha256sum", "--check", "--strict", "SHA256SUMS"], cwd=assets, check=True)
+upstream = {key: os.environ[key] for key in ("UPSTREAM_TAG", "UPSTREAM_COMMIT", "UPSTREAM_RELEASE_ID", "UPSTREAM_TAG_OBJECT")}
 release = Release.from_record({
-    "tag": os.environ["UPSTREAM_TAG"], "id": int(os.environ["UPSTREAM_RELEASE_ID"]),
-    "commit": os.environ["UPSTREAM_COMMIT"], "tag_object": os.environ["UPSTREAM_TAG_OBJECT"],
+    "tag": upstream["UPSTREAM_TAG"], "id": int(upstream["UPSTREAM_RELEASE_ID"]),
+    "commit": upstream["UPSTREAM_COMMIT"], "tag_object": upstream["UPSTREAM_TAG_OBJECT"],
     "published_at": os.environ["UPSTREAM_PUBLISHED_AT"], "official_image_bytes": int(os.environ["UPSTREAM_SIZE"]),
 })
 api = GitHub(os.environ["GH_TOKEN"])
 current_upstream = upstream_release(api)
 if (current_upstream.identity, current_upstream.tag_object) != (release.identity, release.tag_object):
     sys.exit("A different upstream release is now current. Recheck before publishing.")
-refresh = os.environ.get("MODE") == "refresh"
-expected_state = "published" if refresh else "new"
-if decision(release, previous_release(api)) != expected_state:
-    sys.exit("The verified release does not match the requested publication mode")
-publication_tag = fork_release_tag(release, os.environ["GITHUB_SHA"]) if refresh else release.tag
+revision = os.environ["FORK_REVISION"]
+try:
+    tag = publication_tag(release, previous_release(api), os.environ["MODE"], revision)
+except ValueError as error:
+    sys.exit(str(error))
 metadata = json.loads((assets / "build-info.json").read_text())
-if metadata["fork_revision"] != os.environ["GITHUB_SHA"] or metadata["upstream"]["UPSTREAM_COMMIT"] != release.commit:
+if metadata["fork_revision"] != revision or metadata["upstream"] != upstream:
     sys.exit("Build and publication revisions do not match")
-current = api.call(f"/repos/{FORK}/releases/tags/{quote(publication_tag, safe='')}", missing=True)
+if metadata["appimage_bytes"] != (assets / ASSET).stat().st_size:
+    sys.exit("The AppImage size does not match verified build metadata")
+encoded_tag = quote(tag, safe="")
+current = api.call(f"/repos/{FORK}/releases/tags/{encoded_tag}", missing=True)
+ref = api.call(f"/repos/{FORK}/git/ref/tags/{encoded_tag}", missing=True)
+if ref is not None and (ref["object"]["type"], ref["object"]["sha"]) != ("commit", revision):
+    sys.exit("The existing fork tag does not point to the tested revision")
 marker = "<!-- freesm-fork:" + json.dumps(asdict(release), separators=(",", ":")) + " -->"
 
 
@@ -64,9 +74,9 @@ with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8") as file:
     file.write(notes)
     file.flush()
     if current is None:
-        gh("create", publication_tag, "--draft", "--target", os.environ["GITHUB_SHA"],
-           "--title", f"Freesm {publication_tag} · unofficial Zen 3 fork", "--notes-file", file.name)
+        gh("create", tag, "--draft", "--target", revision,
+           "--title", f"Freesm {tag} · unofficial Zen 3 fork", "--notes-file", file.name)
     else:
-        gh("edit", publication_tag, "--notes-file", file.name)
-gh("upload", publication_tag, *(str(assets / name) for name in RELEASE_ASSETS), "--clobber")
-gh("edit", publication_tag, "--draft=false", "--latest")
+        gh("edit", tag, "--notes-file", file.name)
+gh("upload", tag, *(str(assets / name) for name in RELEASE_ASSETS), "--clobber")
+gh("edit", tag, "--draft=false", "--latest")

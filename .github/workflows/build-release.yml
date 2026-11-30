@@ -21,6 +21,9 @@ on:
       commit:
         description: Verified upstream commit supplied by the checker.
         type: string
+      reuse_build_run_id:
+        description: Optional successful Freesm build to publish in refresh mode.
+        type: string
 
 concurrency:
   group: freesm-stable-release
@@ -43,6 +46,8 @@ jobs:
       tag: ${{ steps.plan.outputs.tag }}
       id: ${{ steps.plan.outputs.release_id }}
       commit: ${{ steps.plan.outputs.commit }}
+      fork_revision: ${{ steps.plan.outputs.fork_revision }}
+      reuse_build_run_id: ${{ steps.plan.outputs.reuse_build_run_id }}
       tag_object: ${{ steps.plan.outputs.tag_object }}
       previous: ${{ steps.plan.outputs.previous }}
       published_at: ${{ steps.plan.outputs.published_at }}
@@ -51,6 +56,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Confirm the release identity and prior attempts
         id: plan
         env:
@@ -59,12 +65,14 @@ jobs:
           TAG: ${{ inputs.tag }}
           RELEASE_ID: ${{ inputs.release_id }}
           COMMIT: ${{ inputs.commit }}
+          REUSE_BUILD_RUN_ID: ${{ inputs.reuse_build_run_id }}
         run: |
           if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
             TAG="$(python3 -c 'import json; print(json.load(open("policy/manual-release.json"))["upstream_tag"])')"
+            REUSE_BUILD_RUN_ID="$(python3 -c 'import json; print(json.load(open("policy/manual-release.json")).get("reuse_build_run_id", ""))')"
           fi
           python3 scripts/release.py plan --mode "$MODE" --tag "$TAG" --release-id "$RELEASE_ID" \
-            --commit "$COMMIT" --run-number "$GITHUB_RUN_NUMBER"
+            --commit "$COMMIT" --reuse-build-run-id "$REUSE_BUILD_RUN_ID" --run-number "$GITHUB_RUN_NUMBER"
 
   build:
     needs: plan
@@ -149,10 +157,13 @@ jobs:
 
   publish:
     needs: [plan, build]
-    if: needs.plan.outputs.publish == 'true'
+    if: >-
+      ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.publish == 'true' &&
+          (needs.build.result == 'success' || (needs.build.result == 'skipped' && needs.plan.outputs.reuse_build_run_id != '')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     permissions:
+      actions: read
       contents: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -161,7 +172,9 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: freesm-verified
-          path: assets
+          path: ${{ runner.temp }}/release-assets
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.plan.outputs.reuse_build_run_id || github.run_id }}
       - name: Publish tested AppImage and corresponding source
         env:
           GH_TOKEN: ${{ github.token }}
@@ -171,8 +184,9 @@ jobs:
           UPSTREAM_TAG_OBJECT: ${{ needs.plan.outputs.tag_object }}
           UPSTREAM_PUBLISHED_AT: ${{ needs.plan.outputs.published_at }}
           UPSTREAM_SIZE: ${{ needs.plan.outputs.upstream_size }}
+          FORK_REVISION: ${{ needs.plan.outputs.fork_revision }}
           MODE: ${{ github.event_name == 'push' && 'refresh' || inputs.mode }}
-        run: python3 scripts/publish.py assets
+        run: python3 scripts/publish.py "$RUNNER_TEMP/release-assets"
 
   report:
     needs: [plan, build, publish]
